@@ -146,4 +146,43 @@ public sealed class ConnectionPoolUsageTest
         PAssert.That(() => everySlotPointsBack);
         PAssert.That(() => distinctSlots == slots.Count && combinations.All(o => o.slot >= 0 && o.slot < slots.Count));
     }
+
+    /// <summary>
+    /// A chart shows a database and pool, or the total over either or both; that sum has to take exactly the slots
+    /// that belong to the choice.
+    /// </summary>
+    [Fact]
+    public void Connection_counts_add_up_over_the_chosen_databases_and_pools()
+    {
+        var description = TestMetrics.Description();
+        var pools = description.ConnectionPools;
+        var alpha = description.DatabaseDurationHistogram.SlotOf(TestDatabase.Alpha);
+        var maxUsed = new long[pools.Count];
+        maxUsed[pools.SlotOf(TestDatabase.Alpha, TestPool.ReadWrite)] = 3;
+        maxUsed[pools.SlotOf(TestDatabase.Alpha, TestPool.DebugLog)] = 1;
+        maxUsed[pools.SlotOf(null, TestPool.Sysadmin)] = 2;
+        var collection = new MetricsCollection<TestEndpoint, TestDatabase, TestPool> {
+            Description = description,
+            LastSecond = 0,
+            WindowEndUtc = DateTime.UnixEpoch,
+            SecondsCovered = 1,
+            MaxActiveRequests = 0,
+            MaxThreadCount = null,
+            MinThreadCount = null,
+            MaxPendingWorkItems = null,
+            CompletedWorkItems = null,
+            LockContentions = null,
+            MaxUsedConnections = maxUsed,
+            MaxPendingConnections = null,
+            OpenedConnections = null,
+            DatabaseDurationHistogram = new int[description.DatabaseDurationHistogram.Size],
+            RequestDurationHistogram = new int[description.RequestDurationHistogram.Size],
+        };
+
+        PAssert.That(() => collection.ConnectionCount(maxUsed, alpha, TestPool.ReadWrite) == 3);
+        PAssert.That(() => collection.ConnectionCount(maxUsed, alpha, null) == 4);
+        PAssert.That(() => collection.ConnectionCount(maxUsed, null, TestPool.Sysadmin) == 2);
+        PAssert.That(() => collection.ConnectionCount(maxUsed, null, null) == 6);
+        PAssert.That(() => collection.ConnectionCount(null, null, null) == null);
+    }
 }
