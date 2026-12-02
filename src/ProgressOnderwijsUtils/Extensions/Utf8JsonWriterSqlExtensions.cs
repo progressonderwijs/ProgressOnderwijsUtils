@@ -84,7 +84,7 @@ public static class Utf8JsonWriterSqlExtensions
             } else if (clrType == typeof(DateTime)) {
                 var dateTime = cell.GetDateTime();
                 if ("date".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase)) {
-                    writer.WriteString(name, dateTime.ToString("yyyy-MM-dd"));
+                    writer.WriteString(name, dateTime.ToStringInvariant("yyyy-MM-dd"));
                 } else if (name.ToString().EndsWith("_Utc", StringComparison.OrdinalIgnoreCase)) {
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)));
                 } else {
