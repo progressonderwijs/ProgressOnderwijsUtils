@@ -89,6 +89,8 @@ public static class Utf8JsonWriterSqlExtensions
                 } else {
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Local)));
                 }
+            } else if (clrType == typeof(DateOnly)) {
+                writer.WriteString(name, cell.GetDateOnly().ToString("yyyy-MM-dd"));
             } else if (clrType == typeof(DateTimeOffset)) {
                 writer.WriteString(name, cell.GetDateTimeOffset());
             } else if (clrType == typeof(string)) {
@@ -119,6 +121,7 @@ interface ISqlCell
     decimal GetDecimal();
     double GetDouble();
     DateTime GetDateTime();
+    DateOnly GetDateOnly();
     DateTimeOffset GetDateTimeOffset();
     string GetString();
     byte[] GetBytes();
@@ -147,6 +150,9 @@ file readonly struct BoxedSqlCell(object? value) : ISqlCell
 
     public DateTime GetDateTime()
         => (DateTime)value.AssertNotNull();
+
+    public DateOnly GetDateOnly()
+        => (DateOnly)value.AssertNotNull();
 
     public DateTimeOffset GetDateTimeOffset()
         => (DateTimeOffset)value.AssertNotNull();
@@ -183,6 +189,9 @@ readonly struct SqlDataReaderCell(SqlDataReader reader, int ordinal) : ISqlCell
 
     public DateTime GetDateTime()
         => reader.GetDateTime(ordinal);
+
+    public DateOnly GetDateOnly()
+        => reader.GetFieldValue<DateOnly>(ordinal);
 
     public DateTimeOffset GetDateTimeOffset()
         => reader.GetDateTimeOffset(ordinal);
