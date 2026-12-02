@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -403,49 +402,9 @@ public readonly record struct JsonSqlCommand(ParameterizedSql Sql, CommandTimeou
     {
         writer.WriteStartObject();
         for (var i = 0; i < table.Length; i++) {
-            var name = table[i].ColumnName;
-            if (reader.IsDBNull(i)) {
-                if (defaultIgnoreCondition is JsonIgnoreCondition.Never) {
-                    writer.WriteNull(name);
-                }
-            } else {
-                var type = table[i].DataType;
-                var sqlType = table[i].DataTypeName;
-                if (type == typeof(bool)) {
-                    writer.WriteBoolean(name, reader.GetBoolean(i));
-                } else if (type == typeof(int)) {
-                    writer.WriteNumber(name, reader.GetInt32(i));
-                } else if (type == typeof(long)) {
-                    writer.WriteNumber(name, reader.GetInt64(i));
-                } else if (type == typeof(decimal)) {
-                    writer.WriteNumber(name, reader.GetDecimal(i));
-                } else if (type == typeof(double)) {
-                    writer.WriteNumber(name, reader.GetDouble(i));
-                } else if (type == typeof(DateTime)) {
-                    var dateTime = reader.GetDateTime(i);
-                    if (sqlType == "date") {
-                        writer.WriteString(name, dateTime.ToString("yyyy-MM-dd"));
-                    } else if (name.ToString().EndsWith("_Utc", StringComparison.OrdinalIgnoreCase)) {
-                        writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)));
-                    } else {
-                        writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Local)));
-                    }
-                } else if (type == typeof(DateTimeOffset)) {
-                    writer.WriteString(name, reader.GetDateTimeOffset(i));
-                } else if (type == typeof(string)) {
-                    writer.WriteString(name, reader.GetString(i));
-                } else if (type == typeof(byte[])) {
-                    var bytes = reader.GetFieldValue<byte[]>(i);
-                    if (sqlType is "rowversion" or "timestamp" && rowVersionAsNumber) {
-                        writer.WriteNumber(name, BinaryPrimitives.ReadUInt64BigEndian(bytes));
-                    } else {
-                        writer.WriteBase64String(name, bytes);
-                    }
-                } else if (type == typeof(Guid)) {
-                    writer.WriteString(name, reader.GetGuid(i));
-                } else {
-                    throw cmd.CreateExceptionWithTextAndArguments(new($"Unknown type '{type}' for property '{name}'"), this);
-                }
+            var (name, type, sqlType) = table[i];
+            if (!writer.TryWriteSqlValue(name, type, sqlType, reader.GetValue(i), defaultIgnoreCondition, rowVersionAsNumber)) {
+                throw cmd.CreateExceptionWithTextAndArguments(new($"Unknown type '{type}' for property '{name}'"), this);
             }
         }
         writer.WriteEndObject();
