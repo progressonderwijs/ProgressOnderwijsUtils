@@ -91,7 +91,7 @@ public static class Utf8JsonWriterSqlExtensions
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Local)));
                 }
             } else if (clrType == typeof(DateOnly)) {
-                writer.WriteString(name, cell.GetDateOnly().ToString("yyyy-MM-dd"));
+                writer.WriteString(name, cell.GetDateOnly().ToStringInvariant("yyyy-MM-dd"));
             } else if (clrType == typeof(DateTimeOffset)) {
                 writer.WriteString(name, cell.GetDateTimeOffset());
             } else if (clrType == typeof(string)) {
