@@ -21,8 +21,20 @@ public static class Utf8JsonWriterSqlExtensions
             JsonIgnoreCondition defaultIgnoreCondition,
             bool rowVersionAsNumber
         )
+            => writer.TryWriteSqlCell(name, clrType, sqlTypeName, new BoxedSqlCell(value), defaultIgnoreCondition, rowVersionAsNumber);
+
+        // Generic over a struct cell so the streaming reader path keeps its typed getters without boxing every value.
+        internal bool TryWriteSqlCell<TCell>(
+            JsonEncodedText name,
+            Type? clrType,
+            string? sqlTypeName,
+            TCell cell,
+            JsonIgnoreCondition defaultIgnoreCondition,
+            bool rowVersionAsNumber
+        )
+            where TCell : struct, ISqlCell
         {
-            if (value is null or DBNull) {
+            if (cell.IsNull) {
                 if (defaultIgnoreCondition is JsonIgnoreCondition.Never) {
                     writer.WriteNull(name);
                 }
@@ -30,17 +42,17 @@ public static class Utf8JsonWriterSqlExtensions
             }
 
             if (clrType == typeof(bool)) {
-                writer.WriteBoolean(name, (bool)value);
+                writer.WriteBoolean(name, cell.GetBoolean());
             } else if (clrType == typeof(int)) {
-                writer.WriteNumber(name, (int)value);
+                writer.WriteNumber(name, cell.GetInt32());
             } else if (clrType == typeof(long)) {
-                writer.WriteNumber(name, (long)value);
+                writer.WriteNumber(name, cell.GetInt64());
             } else if (clrType == typeof(decimal)) {
-                writer.WriteNumber(name, (decimal)value);
+                writer.WriteNumber(name, cell.GetDecimal());
             } else if (clrType == typeof(double)) {
-                writer.WriteNumber(name, (double)value);
+                writer.WriteNumber(name, cell.GetDouble());
             } else if (clrType == typeof(DateTime)) {
-                var dateTime = (DateTime)value;
+                var dateTime = cell.GetDateTime();
                 if (sqlTypeName == "date") {
                     writer.WriteString(name, dateTime.ToString("yyyy-MM-dd"));
                 } else if (name.ToString().EndsWith("_Utc", StringComparison.OrdinalIgnoreCase)) {
@@ -49,22 +61,109 @@ public static class Utf8JsonWriterSqlExtensions
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Local)));
                 }
             } else if (clrType == typeof(DateTimeOffset)) {
-                writer.WriteString(name, (DateTimeOffset)value);
+                writer.WriteString(name, cell.GetDateTimeOffset());
             } else if (clrType == typeof(string)) {
-                writer.WriteString(name, (string)value);
+                writer.WriteString(name, cell.GetString());
             } else if (clrType == typeof(byte[])) {
-                var bytes = (byte[])value;
+                var bytes = cell.GetBytes();
                 if (sqlTypeName is "rowversion" or "timestamp" && rowVersionAsNumber) {
                     writer.WriteNumber(name, BinaryPrimitives.ReadUInt64BigEndian(bytes));
                 } else {
                     writer.WriteBase64String(name, bytes);
                 }
             } else if (clrType == typeof(Guid)) {
-                writer.WriteString(name, (Guid)value);
+                writer.WriteString(name, cell.GetGuid());
             } else {
                 return false;
             }
             return true;
         }
     }
+}
+
+interface ISqlCell
+{
+    bool IsNull { get; }
+    bool GetBoolean();
+    int GetInt32();
+    long GetInt64();
+    decimal GetDecimal();
+    double GetDouble();
+    DateTime GetDateTime();
+    DateTimeOffset GetDateTimeOffset();
+    string GetString();
+    byte[] GetBytes();
+    Guid GetGuid();
+}
+
+file readonly struct BoxedSqlCell(object? value) : ISqlCell
+{
+    public bool IsNull
+        => value is null or DBNull;
+
+    public bool GetBoolean()
+        => (bool)value.AssertNotNull();
+
+    public int GetInt32()
+        => (int)value.AssertNotNull();
+
+    public long GetInt64()
+        => (long)value.AssertNotNull();
+
+    public decimal GetDecimal()
+        => (decimal)value.AssertNotNull();
+
+    public double GetDouble()
+        => (double)value.AssertNotNull();
+
+    public DateTime GetDateTime()
+        => (DateTime)value.AssertNotNull();
+
+    public DateTimeOffset GetDateTimeOffset()
+        => (DateTimeOffset)value.AssertNotNull();
+
+    public string GetString()
+        => (string)value.AssertNotNull();
+
+    public byte[] GetBytes()
+        => (byte[])value.AssertNotNull();
+
+    public Guid GetGuid()
+        => (Guid)value.AssertNotNull();
+}
+
+readonly struct SqlDataReaderCell(SqlDataReader reader, int ordinal) : ISqlCell
+{
+    public bool IsNull
+        => reader.IsDBNull(ordinal);
+
+    public bool GetBoolean()
+        => reader.GetBoolean(ordinal);
+
+    public int GetInt32()
+        => reader.GetInt32(ordinal);
+
+    public long GetInt64()
+        => reader.GetInt64(ordinal);
+
+    public decimal GetDecimal()
+        => reader.GetDecimal(ordinal);
+
+    public double GetDouble()
+        => reader.GetDouble(ordinal);
+
+    public DateTime GetDateTime()
+        => reader.GetDateTime(ordinal);
+
+    public DateTimeOffset GetDateTimeOffset()
+        => reader.GetDateTimeOffset(ordinal);
+
+    public string GetString()
+        => reader.GetString(ordinal);
+
+    public byte[] GetBytes()
+        => reader.GetFieldValue<byte[]>(ordinal);
+
+    public Guid GetGuid()
+        => reader.GetGuid(ordinal);
 }

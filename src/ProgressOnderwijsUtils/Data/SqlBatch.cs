@@ -403,7 +403,7 @@ public readonly record struct JsonSqlCommand(ParameterizedSql Sql, CommandTimeou
         writer.WriteStartObject();
         for (var i = 0; i < table.Length; i++) {
             var (name, type, sqlType) = table[i];
-            if (!writer.TryWriteSqlValue(name, type, sqlType, reader.GetValue(i), defaultIgnoreCondition, rowVersionAsNumber)) {
+            if (!writer.TryWriteSqlCell(name, type, sqlType, new SqlDataReaderCell(reader, i), defaultIgnoreCondition, rowVersionAsNumber)) {
                 throw cmd.CreateExceptionWithTextAndArguments(new($"Unknown type '{type}' for property '{name}'"), this);
             }
         }
