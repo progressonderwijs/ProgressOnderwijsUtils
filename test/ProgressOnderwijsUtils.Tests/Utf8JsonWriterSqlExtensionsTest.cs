@@ -23,12 +23,23 @@ public sealed class Utf8JsonWriterSqlExtensionsTest
         => PAssert.That(() => WriteSingleProperty("Datum", typeof(DateTime), "date", new DateTime(2026, 12, 2)).json == """{"Datum":"2026-12-02"}""");
 
     [Fact]
+    public void A_dateonly_is_written_like_a_date_column()
+        => PAssert.That(() => WriteSingleProperty("Datum", typeof(DateOnly), "date", new DateOnly(2026, 12, 2)).json == """{"Datum":"2026-12-02"}""");
+
+    [Fact]
     public void A_utc_suffixed_datetime_column_is_written_with_a_utc_offset()
         => PAssert.That(() => WriteSingleProperty("Moment_Utc", typeof(DateTime), "datetime2", new DateTime(2026, 12, 2, 13, 14, 15)).json == """{"Moment_Utc":"2026-12-02T13:14:15+00:00"}""");
 
     [Fact]
     public void A_rowversion_is_written_as_a_number_when_requested()
         => PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "rowversion", new byte[] { 0, 0, 0, 0, 0, 0, 1, 2, }, JsonIgnoreCondition.Never, true).json == """{"RijRevisie":258}""");
+
+    [Fact]
+    public void The_sql_type_name_is_compared_case_insensitively()
+    {
+        PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "RowVersion", new byte[] { 0, 0, 0, 0, 0, 0, 1, 2, }, JsonIgnoreCondition.Never, true).json == """{"RijRevisie":258}""");
+        PAssert.That(() => WriteSingleProperty("Datum", typeof(DateTime), "Date", new DateTime(2026, 12, 2)).json == """{"Datum":"2026-12-02"}""");
+    }
 
     [Fact]
     public void A_null_is_omitted_when_null_properties_are_ignored()

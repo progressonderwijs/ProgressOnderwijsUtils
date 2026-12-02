@@ -32,6 +32,7 @@ public static class Utf8JsonWriterSqlExtensions
     {
         /// <remarks>
         /// <paramref name="defaultIgnoreCondition"/> is not validated here; validate it once per serialization with <see cref="ValidateForSqlJson"/>.
+        /// <paramref name="sqlTypeName"/> is compared case-insensitively, like SQL Server does, so both the reader's <c>timestamp</c> and <c>SqlSystemTypeId.RowVersion.ToString()</c> work.
         /// A nullable <paramref name="clrType"/> (e.g. <c>int?</c>) is written as its underlying type, like the SQL reader metadata reports it.
         /// </remarks>
         /// <returns>false when the <paramref name="clrType"/> is not supported; nothing is written in that case.</returns>
@@ -82,20 +83,22 @@ public static class Utf8JsonWriterSqlExtensions
                 writer.WriteNumber(name, cell.GetDouble());
             } else if (clrType == typeof(DateTime)) {
                 var dateTime = cell.GetDateTime();
-                if (sqlTypeName == "date") {
-                    writer.WriteString(name, dateTime.ToString("yyyy-MM-dd"));
+                if ("date".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase)) {
+                    writer.WriteString(name, dateTime.ToStringInvariant("yyyy-MM-dd"));
                 } else if (name.ToString().EndsWith("_Utc", StringComparison.OrdinalIgnoreCase)) {
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)));
                 } else {
                     writer.WriteString(name, new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Local)));
                 }
+            } else if (clrType == typeof(DateOnly)) {
+                writer.WriteString(name, cell.GetDateOnly().ToStringInvariant("yyyy-MM-dd"));
             } else if (clrType == typeof(DateTimeOffset)) {
                 writer.WriteString(name, cell.GetDateTimeOffset());
             } else if (clrType == typeof(string)) {
                 writer.WriteString(name, cell.GetString());
             } else if (clrType == typeof(byte[])) {
                 var bytes = cell.GetBytes();
-                if (sqlTypeName is "rowversion" or "timestamp" && rowVersionAsNumber) {
+                if (rowVersionAsNumber && ("rowversion".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase) || "timestamp".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase))) {
                     writer.WriteNumber(name, BinaryPrimitives.ReadUInt64BigEndian(bytes));
                 } else {
                     writer.WriteBase64String(name, bytes);
@@ -119,6 +122,7 @@ interface ISqlCell
     decimal GetDecimal();
     double GetDouble();
     DateTime GetDateTime();
+    DateOnly GetDateOnly();
     DateTimeOffset GetDateTimeOffset();
     string GetString();
     byte[] GetBytes();
@@ -147,6 +151,9 @@ file readonly struct BoxedSqlCell(object? value) : ISqlCell
 
     public DateTime GetDateTime()
         => (DateTime)value.AssertNotNull();
+
+    public DateOnly GetDateOnly()
+        => (DateOnly)value.AssertNotNull();
 
     public DateTimeOffset GetDateTimeOffset()
         => (DateTimeOffset)value.AssertNotNull();
@@ -183,6 +190,9 @@ readonly struct SqlDataReaderCell(SqlDataReader reader, int ordinal) : ISqlCell
 
     public DateTime GetDateTime()
         => reader.GetDateTime(ordinal);
+
+    public DateOnly GetDateOnly()
+        => reader.GetFieldValue<DateOnly>(ordinal);
 
     public DateTimeOffset GetDateTimeOffset()
         => reader.GetDateTimeOffset(ordinal);
