@@ -44,4 +44,19 @@ public sealed class Utf8JsonWriterSqlExtensionsTest
         var result = WriteSingleProperty("Tijd", typeof(TimeSpan), "time", TimeSpan.FromHours(1));
         PAssert.That(() => !result.written && result.json == "{}");
     }
+
+    [Fact]
+    public void Always_is_rejected_as_ignore_condition()
+        => Assert.Throws<ArgumentException>(() => JsonIgnoreCondition.Always.ValidateForSqlJson());
+
+    [Fact]
+    public void WhenWritingDefault_is_rejected_as_ignore_condition()
+        => Assert.Throws<NotSupportedException>(() => JsonIgnoreCondition.WhenWritingDefault.ValidateForSqlJson());
+
+    [Fact]
+    public void Never_and_WhenWritingNull_are_accepted_as_ignore_condition()
+    {
+        JsonIgnoreCondition.Never.ValidateForSqlJson();
+        JsonIgnoreCondition.WhenWritingNull.ValidateForSqlJson();
+    }
 }

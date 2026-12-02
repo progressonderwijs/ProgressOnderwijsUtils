@@ -10,8 +10,29 @@ namespace ProgressOnderwijsUtils;
 /// </summary>
 public static class Utf8JsonWriterSqlExtensions
 {
+    extension(JsonIgnoreCondition defaultIgnoreCondition)
+    {
+        /// <summary>
+        /// Throws when the condition is not supported by <see cref="TryWriteSqlValue"/> and <see cref="JsonSqlCommand"/>.
+        /// Call this once per serialization, before writing any value: <see cref="TryWriteSqlValue"/> does not check it itself,
+        /// since it is called for every cell and would otherwise repeat the same check thousands of times.
+        /// </summary>
+        public void ValidateForSqlJson()
+        {
+            if (defaultIgnoreCondition is JsonIgnoreCondition.Always) {
+                throw new ArgumentException("The value cannot be 'Always'", nameof(defaultIgnoreCondition));
+            }
+            if (defaultIgnoreCondition is JsonIgnoreCondition.WhenWritingDefault) {
+                throw new NotSupportedException($"defaultIgnoreCondition {JsonIgnoreCondition.WhenWritingDefault} is not supported");
+            }
+        }
+    }
+
     extension(Utf8JsonWriter writer)
     {
+        /// <remarks>
+        /// <paramref name="defaultIgnoreCondition"/> is not validated here; validate it once per serialization with <see cref="ValidateForSqlJson"/>.
+        /// </remarks>
         /// <returns>false when the <paramref name="clrType"/> is not supported; nothing is written in that case.</returns>
         public bool TryWriteSqlValue(
             JsonEncodedText name,

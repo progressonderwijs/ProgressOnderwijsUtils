@@ -342,7 +342,7 @@ public readonly record struct JsonSqlCommand(ParameterizedSql Sql, CommandTimeou
 
     public void Execute(SqlConnection conn, IBufferWriter<byte> buffer, JsonWriterOptions options, JsonIgnoreCondition defaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, bool rowVersionAsNumber = false)
     {
-        ValidateIgnoreCondition(defaultIgnoreCondition);
+        defaultIgnoreCondition.ValidateForSqlJson();
 
         using var cmd = this.ReusableCommand(conn);
         var reader = ExecuteReader(cmd);
@@ -352,22 +352,12 @@ public readonly record struct JsonSqlCommand(ParameterizedSql Sql, CommandTimeou
 
     public async Task ExecuteAsync(SqlConnection conn, IBufferWriter<byte> buffer, JsonWriterOptions options, CancellationToken cancel, JsonIgnoreCondition defaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, bool rowVersionAsNumber = false)
     {
-        ValidateIgnoreCondition(defaultIgnoreCondition);
+        defaultIgnoreCondition.ValidateForSqlJson();
 
         using var cmd = this.ReusableCommand(conn);
         var reader = await ExecuteReaderAsync(cmd, cancel).ConfigureAwait(false);
         await using var disposeReader = reader;
         await WriteJsonAsync(cmd, reader, buffer, options, defaultIgnoreCondition, rowVersionAsNumber, cancel).ConfigureAwait(false);
-    }
-
-    static void ValidateIgnoreCondition(JsonIgnoreCondition defaultIgnoreCondition)
-    {
-        if (defaultIgnoreCondition is JsonIgnoreCondition.Always) {
-            throw new ArgumentException("The value cannot be 'Always'", nameof(defaultIgnoreCondition));
-        }
-        if (defaultIgnoreCondition is JsonIgnoreCondition.WhenWritingDefault) {
-            throw new NotSupportedException($"defaultIgnoreCondition {JsonIgnoreCondition.WhenWritingDefault} is not supported");
-        }
     }
 
     void WriteJson(ReusableCommand cmd, SqlDataReader reader, IBufferWriter<byte> buffer, JsonWriterOptions options, JsonIgnoreCondition defaultIgnoreCondition, bool rowVersionAsNumber)
