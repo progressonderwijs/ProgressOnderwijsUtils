@@ -39,6 +39,14 @@ public sealed class Utf8JsonWriterSqlExtensionsTest
         => PAssert.That(() => WriteSingleProperty("Naam", typeof(string), "nvarchar", null).json == """{"Naam":null}""");
 
     [Fact]
+    public void A_populated_nullable_type_is_written_like_its_underlying_type()
+        => PAssert.That(() => WriteSingleProperty("Aantal", typeof(int?), "int", (int?)1).json == """{"Aantal":1}""");
+
+    [Fact]
+    public void A_populated_nullable_date_is_written_without_a_time_part()
+        => PAssert.That(() => WriteSingleProperty("Datum", typeof(DateTime?), "date", (DateTime?)new DateTime(2026, 12, 2)).json == """{"Datum":"2026-12-02"}""");
+
+    [Fact]
     public void An_unsupported_type_is_reported_and_nothing_is_written()
     {
         var result = WriteSingleProperty("Tijd", typeof(TimeSpan), "time", TimeSpan.FromHours(1));

@@ -32,6 +32,7 @@ public static class Utf8JsonWriterSqlExtensions
     {
         /// <remarks>
         /// <paramref name="defaultIgnoreCondition"/> is not validated here; validate it once per serialization with <see cref="ValidateForSqlJson"/>.
+        /// A nullable <paramref name="clrType"/> (e.g. <c>int?</c>) is written as its underlying type, like the SQL reader metadata reports it.
         /// </remarks>
         /// <returns>false when the <paramref name="clrType"/> is not supported; nothing is written in that case.</returns>
         public bool TryWriteSqlValue(
@@ -42,7 +43,14 @@ public static class Utf8JsonWriterSqlExtensions
             JsonIgnoreCondition defaultIgnoreCondition,
             bool rowVersionAsNumber
         )
-            => writer.TryWriteSqlCell(name, clrType, sqlTypeName, new BoxedSqlCell(value), defaultIgnoreCondition, rowVersionAsNumber);
+            => writer.TryWriteSqlCell(
+                name,
+                clrType is { } type ? Nullable.GetUnderlyingType(type) ?? type : null,
+                sqlTypeName,
+                new BoxedSqlCell(value),
+                defaultIgnoreCondition,
+                rowVersionAsNumber
+            );
 
         // Generic over a struct cell so the streaming reader path keeps its typed getters without boxing every value.
         internal bool TryWriteSqlCell<TCell>(
@@ -62,7 +70,6 @@ public static class Utf8JsonWriterSqlExtensions
                 return true;
             }
 
-            clrType = clrType is null ? null : Nullable.GetUnderlyingType(clrType) ?? clrType;
             if (clrType == typeof(bool)) {
                 writer.WriteBoolean(name, cell.GetBoolean());
             } else if (clrType == typeof(int)) {
