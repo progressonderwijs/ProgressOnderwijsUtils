@@ -35,6 +35,13 @@ public sealed class Utf8JsonWriterSqlExtensionsTest
         => PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "rowversion", new byte[] { 0, 0, 0, 0, 0, 0, 1, 2, }, JsonIgnoreCondition.Never, true).json == """{"RijRevisie":258}""");
 
     [Fact]
+    public void The_sql_type_name_is_compared_case_insensitively()
+    {
+        PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "RowVersion", new byte[] { 0, 0, 0, 0, 0, 0, 1, 2, }, JsonIgnoreCondition.Never, true).json == """{"RijRevisie":258}""");
+        PAssert.That(() => WriteSingleProperty("Datum", typeof(DateTime), "Date", new DateTime(2026, 12, 2)).json == """{"Datum":"2026-12-02"}""");
+    }
+
+    [Fact]
     public void A_null_is_omitted_when_null_properties_are_ignored()
         => PAssert.That(() => WriteSingleProperty("Naam", typeof(string), "nvarchar", DBNull.Value, JsonIgnoreCondition.WhenWritingNull).json == "{}");
 
