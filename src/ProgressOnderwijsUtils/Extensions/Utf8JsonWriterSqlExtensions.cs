@@ -29,6 +29,7 @@ public static class Utf8JsonWriterSqlExtensions
                 return true;
             }
 
+            clrType = clrType is null ? null : Nullable.GetUnderlyingType(clrType) ?? clrType;
             if (clrType == typeof(bool)) {
                 writer.WriteBoolean(name, (bool)value);
             } else if (clrType == typeof(int)) {
