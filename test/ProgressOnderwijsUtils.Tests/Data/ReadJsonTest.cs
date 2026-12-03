@@ -226,6 +226,17 @@ public sealed class ReadJsonTest : TransactedLocalConnection
     }
 
     [Fact]
+    public async Task A_null_converted_rowversion_is_read_as_null()
+    {
+        var pipe = new Pipe();
+        await SQL($"select RijRevisie = convert(timestamp, cast(null as binary(8)))").ReadJsonAsync(Connection, pipe.Writer, new(), TestContext.Current.CancellationToken, JsonIgnoreCondition.Never, true);
+        await pipe.Writer.CompleteAsync();
+
+        var json = Encoding.UTF8.GetString((await pipe.Reader.ReadAsync(TestContext.Current.CancellationToken)).Buffer);
+        PAssert.That(() => json == """[{"RijRevisie":null}]""");
+    }
+
+    [Fact]
     public async Task Null_properties_can_be_serialized_by_configuration()
     {
         await SQL(

@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup Label="Configuration">
-    <Version>120.6.0</Version>
-    <PackageReleaseNotes>Added DateOnly-support for the sql to json writer</PackageReleaseNotes>
+    <Version>120.7.0</Version>
+    <PackageReleaseNotes>Write an empty rowversion as null in JSON</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils</Title>
     <Description>Collection of utilities developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
