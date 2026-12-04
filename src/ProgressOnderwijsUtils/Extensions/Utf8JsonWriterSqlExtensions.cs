@@ -65,9 +65,7 @@ public static class Utf8JsonWriterSqlExtensions
             where TCell : struct, ISqlCell
         {
             if (cell.IsNull) {
-                if (defaultIgnoreCondition is JsonIgnoreCondition.Never) {
-                    writer.WriteNull(name);
-                }
+                WriteNull(writer, name, defaultIgnoreCondition);
                 return true;
             }
 
@@ -98,7 +96,11 @@ public static class Utf8JsonWriterSqlExtensions
                 writer.WriteString(name, cell.GetString());
             } else if (clrType == typeof(byte[])) {
                 var bytes = cell.GetBytes();
-                if (rowVersionAsNumber && ("rowversion".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase) || "timestamp".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase))) {
+                var isRowVersion = "rowversion".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase) || "timestamp".Equals(sqlTypeName, StringComparison.OrdinalIgnoreCase);
+                if (isRowVersion && bytes is []) {
+                    // SqlClient reports a null rowversion (e.g. convert(timestamp, null)) as not null, with an empty value.
+                    WriteNull(writer, name, defaultIgnoreCondition);
+                } else if (isRowVersion && rowVersionAsNumber) {
                     writer.WriteNumber(name, BinaryPrimitives.ReadUInt64BigEndian(bytes));
                 } else {
                     writer.WriteBase64String(name, bytes);
@@ -109,6 +111,13 @@ public static class Utf8JsonWriterSqlExtensions
                 return false;
             }
             return true;
+        }
+    }
+
+    static void WriteNull(Utf8JsonWriter writer, JsonEncodedText name, JsonIgnoreCondition defaultIgnoreCondition)
+    {
+        if (defaultIgnoreCondition is JsonIgnoreCondition.Never) {
+            writer.WriteNull(name);
         }
     }
 }

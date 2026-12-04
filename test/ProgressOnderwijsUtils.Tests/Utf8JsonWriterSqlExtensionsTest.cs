@@ -42,6 +42,14 @@ public sealed class Utf8JsonWriterSqlExtensionsTest
     }
 
     [Fact]
+    public void An_empty_rowversion_is_written_as_null()
+    {
+        PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "timestamp", Array.Empty<byte>(), JsonIgnoreCondition.Never, true).json == """{"RijRevisie":null}""");
+        PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "timestamp", Array.Empty<byte>()).json == """{"RijRevisie":null}""");
+        PAssert.That(() => WriteSingleProperty("RijRevisie", typeof(byte[]), "timestamp", Array.Empty<byte>(), JsonIgnoreCondition.WhenWritingNull, true).json == "{}");
+    }
+
+    [Fact]
     public void A_null_is_omitted_when_null_properties_are_ignored()
         => PAssert.That(() => WriteSingleProperty("Naam", typeof(string), "nvarchar", DBNull.Value, JsonIgnoreCondition.WhenWritingNull).json == "{}");
 
