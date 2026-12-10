@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup Label="Configuration">
-    <Version>120.7.1</Version>
-    <PackageReleaseNotes>Reference patched Microsoft.Bcl.Cryptography 10.0.16 directly (GHSA-jhxf-6qff-p2jg)</PackageReleaseNotes>
+    <Version>120.8.0</Version>
+    <PackageReleaseNotes>Updated NuGet packages</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils</Title>
     <Description>Collection of utilities developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
