@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup Label="Configuration">
-    <Version>120.8.0</Version>
-    <PackageReleaseNotes>Updated NuGet packages</PackageReleaseNotes>
+    <Version>120.8.1</Version>
+    <PackageReleaseNotes>ApprovalTest ignores line-ending differences (CRLF vs LF)</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils</Title>
     <Description>Collection of utilities developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
