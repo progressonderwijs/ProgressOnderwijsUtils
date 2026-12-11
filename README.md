@@ -1,4 +1,4 @@
- - [![Build status](https://ci.appveyor.com/api/projects/status/vhcry4gurw5hem79?svg=true) AppVeyor status](https://ci.appveyor.com/project/progressonderwijs/progressonderwijsutils)
+ - [![Build, test & publish](https://github.com/progressonderwijs/ProgressOnderwijsUtils/actions/workflows/publish.yml/badge.svg)](https://github.com/progressonderwijs/ProgressOnderwijsUtils/actions/workflows/publish.yml)
  - [![NuGet Badge](https://buildstats.info/nuget/ProgressOnderwijsUtils) ProgressOnderwijsUtils nuget package](https://www.nuget.org/packages/ProgressOnderwijsUtils/)
  - [![NuGet Badge](https://buildstats.info/nuget/ProgressOnderwijsUtils.Analyzers) ProgressOnderwijsUtils.Analyzers nuget package](https://www.nuget.org/packages/ProgressOnderwijsUtils.Analyzers/)
  - [![NuGet Badge](https://buildstats.info/nuget/ProgressOnderwijsUtils.AspNetCore) ProgressOnderwijsUtils.AspNetCore nuget package](https://www.nuget.org/packages/ProgressOnderwijsUtils.AspNetCore/)

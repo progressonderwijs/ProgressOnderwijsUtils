@@ -1,0 +1,87 @@
+# De bestandsnaam "publish.yml" moet exact overeenkomen met de Trusted Publishing policy op nuget.org.
+name: Build, test & publish
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Windows: de libraries targeten net11.0-windows en de tests gebruiken Windows-tools (xcopy, findstr) en LocalDB.
+    runs-on: windows-latest
+
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      # Geen CONNECTION_STRING: de tests vallen terug op (localdb)\MSSQLLocalDB met integrated security.
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # De SDK-versie komt uit global.json, zodat die maar op één plek staat.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - run: dotnet --version
+
+      - name: Start LocalDB
+        run: |
+          sqllocaldb create MSSQLLocalDB -s
+          sqllocaldb info MSSQLLocalDB
+          sqlcmd -S "(localdb)\MSSQLLocalDB" -E -Q "SELECT @@VERSION"
+
+      # GeneratePackageOnBuild staat aan (NugetPackagesCommon.props), dus build maakt ook de .nupkg/.snupkg.
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Test
+        run: dotnet run --project test/ProgressOnderwijsUtils.Tests -c Release --no-build
+
+      - name: Test analyzers
+        run: dotnet run --project test/ProgressOnderwijsUtils.Analyzers.Tests -c Release --no-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            src/*/bin/Release/*.nupkg
+            src/*/bin/Release/*.snupkg
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: nuget          # optioneel; als je dit gebruikt, ook invullen in de nuget.org policy
+    permissions:
+      id-token: write           # nodig voor OIDC / trusted publishing
+      contents: read
+
+    steps:
+      # Geen setup-dotnet nodig: de .NET SDK die al op de runner staat kan pakketten pushen, welke versie het ook is.
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: artifacts
+
+      - name: NuGet login (OIDC -> tijdelijke API-key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ProgressOnderwijs   # nuget.org-profielnaam, niet het e-mailadres
+
+      # .snupkg naast de .nupkg wordt automatisch meegepusht.
+      - name: Push naar nuget.org
+        shell: bash
+        run: |
+          shopt -s globstar
+          for pkg in artifacts/**/*.nupkg; do
+            dotnet nuget push "$pkg" \
+              --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
+              --source https://api.nuget.org/v3/index.json \
+              --skip-duplicate
+          done
