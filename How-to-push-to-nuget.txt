@@ -1,5 +1,5 @@
 - Update the version number in the project file
-- AppVeyor is configured to deploy to NuGet when master is pushed. If you need to deploy manually instead:
+- GitHub Actions (.github/workflows/publish.yml) deploys to NuGet via Trusted Publishing when master is pushed. If you need to deploy manually instead:
     - open the library directory (e.g from package manager console: cd src/ProgressOnderwijsUtils)
     - Run:
         dotnet clean

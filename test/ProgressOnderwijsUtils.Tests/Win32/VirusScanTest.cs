@@ -30,8 +30,8 @@ public sealed class FactIgnoreOnCIAttribute : FactAttribute
     public FactIgnoreOnCIAttribute([CallerFilePath] string sourceFilePath = "", [CallerLineNumber] int sourceLineNumber = 0)
         : base(sourceFilePath, sourceLineNumber)
     {
-        if (Environment.GetEnvironmentVariable("APPVEYOR") != null || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != null) {
-            Skip = "Ignore when run via AppVeyor or GitHub Actions";
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != null) {
+            Skip = "Ignore when run via GitHub Actions";
         }
     }
 }
