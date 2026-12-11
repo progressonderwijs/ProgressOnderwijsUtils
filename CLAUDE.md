@@ -35,7 +35,7 @@ Database tests use `TransactedLocalConnection` (`test/ProgressOnderwijsUtils.Tes
 
 - Line endings are LF everywhere (except `.cmd`/`.bat`); keep them LF so diffs stay small (see `.editorconfig`).
 - Name `CancellationToken` parameters `cancel`, not `cancellationToken`.
-- Each package's version lives in its own `.csproj` (`<Version>`, plus `<PackageReleaseNotes>`). Bump it when changing a package: AppVeyor (`appveyor.yml`) builds, tests, packs and pushes to NuGet on every push to `master`, and NuGet rejects an existing version.
+- Each package's version lives in its own `.csproj` (`<Version>`, plus `<PackageReleaseNotes>`). Bump it when changing a package: GitHub Actions (`.github/workflows/publish.yml`) builds, tests, packs and pushes to NuGet on every push to `master`, and NuGet rejects an existing version.
 - The test project has global usings (`ProgressOnderwijsUtilsTestsAssembly.cs`) including `static ProgressOnderwijsUtils.Html.Tags` and `static ProgressOnderwijsUtils.SafeSql`, so tests write `SQL($"...")` and HTML tags like `_div` directly.
 
 ## Architecture notes
