@@ -1,14 +1,25 @@
-- Update the version number in the project file
-- GitHub Actions (.github/workflows/publish.yml) deploys to NuGet via Trusted Publishing when master is pushed. If you need to deploy manually instead:
-    - open the library directory (e.g from package manager console: cd src/ProgressOnderwijsUtils)
-    - Run:
-        dotnet clean
-        dotnet pack -c release --include-symbols --include-source
-        dotnet nuget push -s https://www.nuget.org/api/v2/package .\bin\Release\ProgressOnderwijsUtils.<version>.nupkg 
+Publishing to NuGet
+===================
 
- Nuget will complain if anything is wrong.  In particular: you may need to set the api-key, and you cannot overwrite existing versions.
+- Bump <Version> (and <PackageReleaseNotes>) in the project file of each package you changed.
+- Merge to master. GitHub Actions (.github/workflows/publish.yml) builds, tests and pushes every package to nuget.org.
+  Versions that already exist on nuget.org are skipped, so only bumped packages are published.
 
-The API key can be found in Deplyment.kdbx > Overig > MSDN > View Entry > Advanced > NuGet API Key.
-To set it, run:
-nuget set-api-key xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+No API key is needed: the workflow uses NuGet Trusted Publishing. GitHub proves to nuget.org that the run comes from
+publish.yml in this repository, and nuget.org hands out an API key that is valid for about an hour.
+The Trusted Publishing policy is configured on nuget.org under the ProgressOnderwijs account (Trusted Publishing).
+If you rename publish.yml or its "nuget" environment, update that policy too.
 
+If a publish fails
+------------------
+Fix the cause and re-run the failed "publish" job from the Actions tab on GitHub.
+
+Manual push (emergency only)
+----------------------------
+Trusted Publishing only works from GitHub Actions. To push from your own machine you need an API key:
+- Log in on nuget.org as ProgressOnderwijs and create an API key with a short expiry, scoped to "Push" and to the package(s) you need.
+- Run:
+    dotnet pack src/ProgressOnderwijsUtils -c Release
+    dotnet nuget push src/ProgressOnderwijsUtils/bin/Release/ProgressOnderwijsUtils.<version>.nupkg --api-key <key> --source https://api.nuget.org/v3/index.json
+  The .snupkg next to the .nupkg is pushed along with it.
+- Delete the API key on nuget.org afterwards.
