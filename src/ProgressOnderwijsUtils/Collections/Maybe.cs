@@ -186,8 +186,8 @@ public static class Maybe
     /// </summary>
     [Pure]
     public static Maybe<Unit, TError> ErrorWhenNotNull<TError>(TError? val)
-        where TError : class
-        => val != null ? Error(val) : Ok(Unit.Value).AsMaybeWithoutError<TError>();
+        where TError : notnull
+        => val is not null ? Error(val) : Ok(Unit.Value).AsMaybeWithoutError<TError>();
 
     /// <summary>
     /// Converts a possibly null error to a Maybe&lt;Unit, TError&gt;. When the input is null; return OK, otherwise - returns error.
@@ -195,15 +195,31 @@ public static class Maybe
     [Pure]
     public static Maybe<Unit, TError> ErrorWhenNotNull<TError>(TError? val)
         where TError : struct
-        => val == null ? Ok(Unit.Value).AsMaybeWithoutError<TError>() : Error(val.Value);
+        => val is not { } notNull ? Ok(Unit.Value).AsMaybeWithoutError<TError>() : Error(notNull);
+
+    /// <summary>
+    /// Converts a possibly null error to a Maybe: the error when it isn't null, otherwise ok with the value <paramref name="whenNull"/> returns.
+    /// </summary>
+    [Pure]
+    public static Maybe<TOk, TError> ErrorWhenNotNull<TOk, TError>(TError? val, Func<TOk> whenNull)
+        where TError : notnull
+        => val is not null ? Error(val) : Ok(whenNull()).AsMaybeWithoutError<TError>();
+
+    /// <summary>
+    /// Converts a possibly null error to a Maybe: the error when it isn't null, otherwise ok with the value <paramref name="whenNull"/> returns.
+    /// </summary>
+    [Pure]
+    public static Maybe<TOk, TError> ErrorWhenNotNull<TOk, TError>(TError? val, Func<TOk> whenNull)
+        where TError : struct
+        => val is not { } notNull ? Ok(whenNull()).AsMaybeWithoutError<TError>() : Error(notNull);
 
     /// <summary>
     /// Converts a possibly null okValue to a Maybe&lt;TOk, Unit&gt;. When the input is null; return errors, otherwise returns ok.
     /// </summary>
     [Pure]
     public static Maybe<TOk, Unit> OkWhenNotNull<TOk>(TOk? val)
-        where TOk : class
-        => val is { } notNull ? Ok(notNull).AsMaybeWithoutError<Unit>() : Error(Unit.Value);
+        where TOk : notnull
+        => val is not null ? Ok(val).AsMaybeWithoutError<Unit>() : Error(Unit.Value);
 
     /// <summary>
     /// Converts a possibly null okValue to a Maybe&lt;TOk, Unit&gt;. When the input is null; return errors, otherwise returns ok.
@@ -211,7 +227,25 @@ public static class Maybe
     [Pure]
     public static Maybe<TOk, Unit> OkWhenNotNull<TOk>(TOk? val)
         where TOk : struct
-        => val != null ? Ok(val.Value).AsMaybeWithoutError<Unit>() : Error(Unit.Value);
+        => val is { } notNull ? Ok(notNull).AsMaybeWithoutError<Unit>() : Error(Unit.Value);
+
+    /// <summary>
+    /// Converts a possibly null value to a Maybe: ok with the value when it isn't null, otherwise the error <paramref name="whenNull"/> returns.
+    /// Unlike <see cref="Either{TOk,TError}(bool,Func{TOk},Func{TError})"/> with a null check, the ok value is known not to be null, also
+    /// in a generic method on a <c>notnull</c> type.
+    /// </summary>
+    [Pure]
+    public static Maybe<TOk, TError> OkWhenNotNull<TOk, TError>(TOk? val, Func<TError> whenNull)
+        where TOk : notnull
+        => val is not null ? Ok(val).AsMaybeWithoutError<TError>() : Error(whenNull());
+
+    /// <summary>
+    /// Converts a possibly null value to a Maybe: ok with the value when it isn't null, otherwise the error <paramref name="whenNull"/> returns.
+    /// </summary>
+    [Pure]
+    public static Maybe<TOk, TError> OkWhenNotNull<TOk, TError>(TOk? val, Func<TError> whenNull)
+        where TOk : struct
+        => val is { } notNull ? Ok(notNull).AsMaybeWithoutError<TError>() : Error(whenNull());
 
     /// <summary>
     /// Usage: Maybe.Try( () => Some.Thing.That(Can.Fail())).Catch&lt;SomeException&gt;()

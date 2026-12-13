@@ -185,6 +185,119 @@ public sealed class MaybeTests
     }
 
     [Fact]
+    public void OkWhenNotNull_with_an_error_is_ok_for_a_nonnull_reference()
+        => PAssert.That(() => Maybe.OkWhenNotNull((string?)"asd", () => 42).Contains("asd"));
+
+    [Fact]
+    public void OkWhenNotNull_with_an_error_is_that_error_for_a_null_reference()
+        => PAssert.That(() => Maybe.OkWhenNotNull(default(string), () => 42).ContainsError(42));
+
+    [Fact]
+    public void OkWhenNotNull_with_an_error_unwraps_a_nonnull_nullable_struct()
+    {
+        Maybe<int, string> maybe = Maybe.OkWhenNotNull((int?)3, () => "null");
+        PAssert.That(() => maybe.Contains(3));
+    }
+
+    [Fact]
+    public void OkWhenNotNull_with_an_error_is_that_error_for_a_null_nullable_struct()
+        => PAssert.That(() => Maybe.OkWhenNotNull(default(int?), () => "null").ContainsError("null"));
+
+    [Fact]
+    public void OkWhenNotNull_with_an_error_works_on_a_generic_notnull_type()
+    {
+        static Maybe<T, string> Read<T>(T? value)
+            where T : notnull
+            => Maybe.OkWhenNotNull(value, () => "null");
+
+        var reference = Read((string?)"asd");
+        var nullReference = Read(default(string));
+        var value = Read(3);
+        PAssert.That(() => reference.Contains("asd") && nullReference.ContainsError("null") && value.Contains(3));
+    }
+
+    [Fact]
+    public void OkWhenNotNull_with_an_error_only_creates_the_error_for_null()
+    {
+        var created = false;
+        _ = Maybe.OkWhenNotNull("asd", () => created = true);
+        PAssert.That(() => !created);
+    }
+
+    [Fact]
+    public void OkWhenNotNull_works_on_a_generic_notnull_type()
+    {
+        static Maybe<T, Unit> Read<T>(T? value)
+            where T : notnull
+            => Maybe.OkWhenNotNull(value);
+
+        var reference = Read((string?)"asd");
+        var nullReference = Read(default(string));
+        var value = Read(3);
+        PAssert.That(() => reference.Contains("asd") && nullReference.IsError() && value.Contains(3));
+    }
+
+    [Fact]
+    public void ErrorWhenNotNull_works_on_a_generic_notnull_type()
+    {
+        static Maybe<Unit, T> Check<T>(T? error)
+            where T : notnull
+            => Maybe.ErrorWhenNotNull(error);
+
+        var reference = Check((string?)"asd");
+        var nullReference = Check(default(string));
+        var value = Check(3);
+        PAssert.That(() => reference.ContainsError("asd") && nullReference.IsOk() && value.ContainsError(3));
+    }
+
+    [Fact]
+    public void ErrorWhenNotNull_unwraps_a_nonnull_nullable_struct()
+    {
+        Maybe<Unit, int> maybe = Maybe.ErrorWhenNotNull((int?)3);
+        PAssert.That(() => maybe.ContainsError(3));
+    }
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_is_the_error_for_a_nonnull_reference()
+        => PAssert.That(() => Maybe.ErrorWhenNotNull((string?)"asd", () => 42).ContainsError("asd"));
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_is_ok_with_that_value_for_a_null_reference()
+        => PAssert.That(() => Maybe.ErrorWhenNotNull(default(string), () => 42).Contains(42));
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_unwraps_a_nonnull_nullable_struct()
+    {
+        Maybe<string, int> maybe = Maybe.ErrorWhenNotNull((int?)3, () => "null");
+        PAssert.That(() => maybe.ContainsError(3));
+    }
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_is_ok_with_that_value_for_a_null_nullable_struct()
+        => PAssert.That(() => Maybe.ErrorWhenNotNull(default(int?), () => "null").Contains("null"));
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_works_on_a_generic_notnull_type()
+    {
+        static Maybe<string, T> Check<T>(T? error)
+            where T : notnull
+            => Maybe.ErrorWhenNotNull(error, () => "null");
+
+        var reference = Check((string?)"asd");
+        var nullReference = Check(default(string));
+        var value = Check(3);
+        PAssert.That(() => reference.ContainsError("asd") && nullReference.Contains("null") && value.ContainsError(3));
+    }
+
+    [Fact]
+    public void ErrorWhenNotNull_with_an_ok_value_only_creates_the_ok_value_for_null()
+    {
+        var created = false;
+        _ = Maybe.ErrorWhenNotNull("asd", () => created = true);
+        PAssert.That(() => !created);
+    }
+
+    [Fact]
     public void ErrorOrNull_is_null_iif_error()
     {
         PAssert.That(() => Maybe.ErrorWhenNotNull("asd").ErrorOrNull() == "asd");
