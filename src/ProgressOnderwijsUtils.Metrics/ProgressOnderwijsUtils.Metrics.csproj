@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <Import Project="..\NugetPackagesCommon.props" />
     <PropertyGroup Label="Configuration">
-        <Version>1.1.0</Version>
-        <PackageReleaseNotes>Update NuGet packages</PackageReleaseNotes>
+        <Version>1.1.1</Version>
+        <PackageReleaseNotes>Depend on ProgressOnderwijsUtils 120.9.0</PackageReleaseNotes>
         <Title>ProgressOnderwijsUtils.Metrics</Title>
         <Description>In-process collector for request durations, database operation durations, thread pool usage and SqlClient connection pool usage, kept per second in lock-free ring buffers</Description>
         <PackageTags>ProgressOnderwijsUtils Metrics Histogram SqlClient</PackageTags>
