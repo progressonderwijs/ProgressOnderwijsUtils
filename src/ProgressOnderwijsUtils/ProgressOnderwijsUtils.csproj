@@ -27,7 +27,7 @@
     <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.1" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <!-- Direct reference so the patched version wins over the vulnerable 10.0.15 pulled in transitively by Microsoft.Data.SqlClient 8.0.0 (GHSA-jhxf-6qff-p2jg). -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <EmbeddedResource Include="SingleSignOn\*.xsd" />
     <EmbeddedResource Include="SingleSignOn\*.xsd.intellisensehack" />
     <None Include="readme.md" Pack="true" PackagePath="\" />
