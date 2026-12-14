@@ -1,8 +1,8 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
+    <File Path=".github/workflows/publish.yml" />
     <File Path=".gitignore" />
-    <File Path="appveyor.yml" />
     <File Path="How-to-push-to-nuget.txt" />
     <File Path="Performance1.psess" />
     <File Path="README.md" />
