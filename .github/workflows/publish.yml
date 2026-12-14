@@ -19,10 +19,10 @@ jobs:
       # Geen CONNECTION_STRING: de tests vallen terug op (localdb)\MSSQLLocalDB met integrated security.
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # De SDK-versie komt uit global.json, zodat die maar op één plek staat.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
@@ -44,7 +44,7 @@ jobs:
       - name: Test analyzers
         run: dotnet run --project test/ProgressOnderwijsUtils.Analyzers.Tests -c Release --no-build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: |
@@ -63,7 +63,7 @@ jobs:
 
     steps:
       # Geen setup-dotnet nodig: de .NET SDK die al op de runner staat kan pakketten pushen, welke versie het ook is.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: artifacts
