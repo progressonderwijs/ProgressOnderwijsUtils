@@ -2,7 +2,7 @@
     <Import Project="..\NugetPackagesCommon.props" />
     <PropertyGroup Label="Configuration">
         <Version>1.1.1</Version>
-        <PackageReleaseNotes>Depend on ProgressOnderwijsUtils 120.9.0</PackageReleaseNotes>
+        <PackageReleaseNotes>Depend on ProgressOnderwijsUtils 120.10.0</PackageReleaseNotes>
         <Title>ProgressOnderwijsUtils.Metrics</Title>
         <Description>In-process collector for request durations, database operation durations, thread pool usage and SqlClient connection pool usage, kept per second in lock-free ring buffers</Description>
         <PackageTags>ProgressOnderwijsUtils Metrics Histogram SqlClient</PackageTags>
@@ -13,7 +13,7 @@
         <None Include="readme.md" Pack="true" PackagePath="\" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
         <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.21.0" />
         <ProjectReference Include="..\ProgressOnderwijsUtils\ProgressOnderwijsUtils.csproj" />
     </ItemGroup>
