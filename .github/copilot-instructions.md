@@ -1,5 +1,4 @@
 # Copilot Instructions
 
-## Project Guidelines
-- Prefers 'cancel' as the parameter name for CancellationToken instead of 'cancellationToken'.
-- Always use LF (\n) line endings, not CRLF (\r\n), to avoid full diffs.
+The instructions for this repository are maintained in [CLAUDE.md](../CLAUDE.md).
+Read and follow that file; it is the single source of truth for both Claude Code and Copilot.

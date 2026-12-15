@@ -1,9 +1,15 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
+    <File Path=".gitattributes" />
+    <File Path=".github/dependabot.yml" />
+    <File Path=".github/workflows/codeql-analysis.yml" />
     <File Path=".github/workflows/publish.yml" />
     <File Path=".gitignore" />
+    <File Path="CLAUDE.md" />
+    <File Path="global.json" />
     <File Path="How-to-push-to-nuget.txt" />
+    <File Path="LICENSE" />
     <File Path="Performance1.psess" />
     <File Path="README.md" />
     <File Path="src/Common.props" />
