@@ -1,3 +1,12 @@
+// Pins the .NET SDK, both locally and in GitHub Actions: publish.yml installs the SDK via
+// actions/setup-dotnet with global-json-file, so the version lives in one place only.
+//
+// "version" is the minimum SDK version. With rollForward "latestFeature", dotnet uses the newest installed
+// 11.0.x SDK locally (feature band 100 or higher); setup-dotnet installs the newest 11.0.x in CI.
+//
+// Moving to a new .NET version (e.g. .NET 12): set "version" here to its first release (12.0.100).
+// What else needs to change is listed in the comment above <TargetFramework> in src/Common.props.
+// Comments are allowed here: both the .NET SDK and setup-dotnet (JSON5) accept them.
 {
   "sdk": {
     "version": "11.0.100",

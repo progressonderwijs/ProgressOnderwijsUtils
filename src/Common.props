@@ -10,6 +10,15 @@
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
 
     <DefineConstants>TRACE;JETBRAINS_ANNOTATIONS</DefineConstants>
+    <!--
+      Moving to a new .NET version (e.g. .NET 12):
+      - global.json: set "version" to the first SDK release of that version (12.0.100); CI (publish.yml) follows it automatically.
+      - Here: TargetFramework and LangVersion. This is the default for the test and tool projects.
+      - The package projects in src/ set their own TargetFramework (net11.0 or net11.0-windows): bump those too.
+        The Analyzers stay on netstandard2.0 (required by Roslyn).
+      - Bump the PackageReferences that version along with the runtime (Microsoft.*, System.* at version 11.0.x).
+      - Bump <Version> and <PackageReleaseNotes> of every changed package, or NuGet rejects the push.
+    -->
     <TargetFramework>net11.0-windows</TargetFramework>
     <OutputType>library</OutputType>
     <LangVersion>15.0</LangVersion>
