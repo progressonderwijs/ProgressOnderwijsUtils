@@ -1,4 +1,4 @@
-# De bestandsnaam "publish.yml" moet exact overeenkomen met de Trusted Publishing policy op nuget.org.
+# The file name "publish.yml" must match the Trusted Publishing policy on nuget.org exactly.
 name: Build, test & publish
 
 on:
@@ -10,18 +10,18 @@ on:
 
 jobs:
   build:
-    # Windows: de libraries targeten net11.0-windows en de tests gebruiken Windows-tools (xcopy, findstr) en LocalDB.
+    # Windows: the libraries target net11.0-windows and the tests use Windows tools (xcopy, findstr) and LocalDB.
     runs-on: windows-latest
 
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
-      # Geen CONNECTION_STRING: de tests vallen terug op (localdb)\MSSQLLocalDB met integrated security.
+      # No CONNECTION_STRING: the tests fall back to (localdb)\MSSQLLocalDB with integrated security.
 
     steps:
       - uses: actions/checkout@v7
 
-      # De SDK-versie komt uit global.json, zodat die maar op één plek staat.
+      # The SDK version comes from global.json, so it lives in one place only.
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -34,7 +34,7 @@ jobs:
           sqllocaldb info MSSQLLocalDB
           sqlcmd -S "(localdb)\MSSQLLocalDB" -E -Q "SELECT @@VERSION"
 
-      # GeneratePackageOnBuild staat aan (NugetPackagesCommon.props), dus build maakt ook de .nupkg/.snupkg.
+      # GeneratePackageOnBuild is on (NugetPackagesCommon.props), so the build also produces the .nupkg/.snupkg.
       - name: Build
         run: dotnet build -c Release
 
@@ -56,26 +56,26 @@ jobs:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    environment: nuget          # optioneel; als je dit gebruikt, ook invullen in de nuget.org policy
+    environment: nuget          # optional; if used, also fill it in on the nuget.org policy
     permissions:
-      id-token: write           # nodig voor OIDC / trusted publishing
+      id-token: write           # required for OIDC / trusted publishing
       contents: read
 
     steps:
-      # Geen setup-dotnet nodig: de .NET SDK die al op de runner staat kan pakketten pushen, welke versie het ook is.
+      # No setup-dotnet needed: whichever .NET SDK is already on the runner can push packages.
       - uses: actions/download-artifact@v8
         with:
           name: packages
           path: artifacts
 
-      - name: NuGet login (OIDC -> tijdelijke API-key)
+      - name: NuGet login (OIDC -> temporary API key)
         id: login
         uses: NuGet/login@v1
         with:
-          user: ProgressOnderwijs   # nuget.org-profielnaam, niet het e-mailadres
+          user: ProgressOnderwijs   # nuget.org profile name, not the email address
 
-      # .snupkg naast de .nupkg wordt automatisch meegepusht.
-      - name: Push naar nuget.org
+      # The .snupkg next to the .nupkg is pushed automatically.
+      - name: Push to nuget.org
         shell: bash
         run: |
           shopt -s globstar
