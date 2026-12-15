@@ -14,3 +14,7 @@ to do with a collection; this package contains no persistence. To recognise the 
 
 Register it at startup with `services.AddProgressOnderwijsMetrics(collector, samplingFailed)`: this enables the
 OpenTelemetry SqlClient instrumentation and starts the collector before the web server accepts its first request.
+
+From 120.10.0 on (the version after 1.1.0), this package is released together with ProgressOnderwijsUtils and has the
+same version, so that it always depends on the ProgressOnderwijsUtils it was built against. Reference both packages
+with the same version.

@@ -3,5 +3,7 @@
   <PropertyGroup>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <!-- Shared by ProgressOnderwijsUtils and ProgressOnderwijsUtils.Metrics: a Metrics package depends on the ProgressOnderwijsUtils version it was packed with, so releasing them together keeps that dependency current. -->
+    <ProgressOnderwijsUtilsVersion>120.10.0</ProgressOnderwijsUtilsVersion>
   </PropertyGroup>
 </Project>
