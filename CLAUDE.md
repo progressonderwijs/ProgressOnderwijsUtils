@@ -12,7 +12,7 @@ A set of mostly unrelated utilities extracted from Progress Onderwijs' commercia
 - `ProgressOnderwijsUtils.Metrics`: an in-process metrics collector (HTTP request durations, SqlClient pool/command metrics, thread pool), stored per second in lock-free ring buffers; it has no persistence of its own. See `src/ProgressOnderwijsUtils.Metrics/readme.md`.
 - `ProgressOnderwijsUtils.SeleniumWebDriverPool`: Selenium helpers for tests.
 
-All projects target `net11.0-windows`, use C# 15, have nullable reference types enabled and use `<Features>strict</Features>` (see `src/Common.props`). The solution file is `ProgressOnderwijsUtils.slnx`.
+The core library and Metrics target `net11.0-windows`, AspNetCore and SeleniumWebDriverPool `net11.0`, and the Analyzers `netstandard2.0` (as Roslyn requires). All projects use C# 15, have nullable reference types enabled and use `<Features>strict</Features>` (see `src/Common.props`). The solution file is `ProgressOnderwijsUtils.slnx`.
 
 ## Commands
 
