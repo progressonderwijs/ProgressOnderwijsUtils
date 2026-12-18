@@ -48,3 +48,27 @@ public sealed class SortColumnTest
         Assert.Equal(new ColumnSort("abc", SortDirection.Asc).GetHashCode(), new ColumnSort("abc", SortDirection.Desc).WithReverseDirection().GetHashCode());
     }
 }
+
+public sealed class OrderByClauseInjectionTest
+{
+    [Theory]
+    [InlineData("id; drop table students --")]
+    [InlineData("id desc, (select top 1 password from users)")]
+    [InlineData("[id]")]
+    [InlineData("1")]
+    [InlineData("")]
+    public void CreateOrderByClause_rejects_column_names_that_are_not_plain_identifiers(string column)
+        => Assert.ThrowsAny<Exception>(() => ParameterizedSqlSubQueries.CreateOrderByClause(OrderByColumns.Asc(column)).CommandText());
+
+    [Fact]
+    public void CreateOrderByClause_rejects_undefined_sort_directions()
+        => Assert.ThrowsAny<Exception>(() => ParameterizedSqlSubQueries.CreateOrderByClause(new([new("id", (SortDirection)42),])).CommandText());
+
+    [Fact]
+    public void SqlSortString_rejects_column_names_that_are_not_plain_identifiers()
+        => Assert.ThrowsAny<Exception>(() => new ColumnSort("id; drop table students --", SortDirection.Asc).SqlSortString());
+
+    [Fact]
+    public void CreateOrderByClause_accepts_plain_identifiers()
+        => Assert.Equal("order by id Asc, _naam$2 Desc", ParameterizedSqlSubQueries.CreateOrderByClause(OrderByColumns.Asc("id").ThenDesc("_naam$2")).CommandText());
+}
