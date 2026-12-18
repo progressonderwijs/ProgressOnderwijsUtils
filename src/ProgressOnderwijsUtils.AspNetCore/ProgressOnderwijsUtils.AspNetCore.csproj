@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup>
-    <Version>12.2.0</Version>
-    <PackageReleaseNotes>Updated NuGet packages</PackageReleaseNotes>
+    <Version>12.2.1</Version>
+    <PackageReleaseNotes>SecurityHeadersMiddleware: Cross-Origin-Embedder-Policy and Cross-Origin-Opener-Policy are set based on their own options instead of on ReferrerPolicy</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils.AspNetCore</Title>
     <Description>Add Cross-Origin-Embedder-Policy and Cross-Origin-Opener-Policy to the default set of headers set.</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
