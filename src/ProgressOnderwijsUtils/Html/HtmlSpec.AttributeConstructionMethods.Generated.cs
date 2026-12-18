@@ -29,6 +29,15 @@ public static class AttributeConstructionMethods
     public static THtmlTag _contenteditable<THtmlTag>(this THtmlTag htmlTagExpr, string? attrValue)
         where THtmlTag : struct, IHtmlElement<THtmlTag>
         => htmlTagExpr.Attribute("contenteditable", attrValue);
+    public static THtmlTag _customelementregistry<THtmlTag>(this THtmlTag htmlTagExpr, bool attrValue)
+        where THtmlTag : struct, IHtmlElement<THtmlTag>
+        => htmlTagExpr.Attribute("customelementregistry", attrValue ? "" : null);
+    public static THtmlTag _customelementregistry<THtmlTag>(this THtmlTag htmlTagExpr)
+        where THtmlTag : struct, IHtmlElement<THtmlTag>
+        => htmlTagExpr.Attribute("customelementregistry", "");
+    public static THtmlTag _customelementregistry<THtmlTag>(this THtmlTag htmlTagExpr, string? attrValue)
+        where THtmlTag : struct, IHtmlElement<THtmlTag>
+        => htmlTagExpr.Attribute("customelementregistry", attrValue);
     public static THtmlTag _dir<THtmlTag>(this THtmlTag htmlTagExpr, string? attrValue)
         where THtmlTag : struct, IHtmlElement<THtmlTag>
         => htmlTagExpr.Attribute("dir", attrValue);

@@ -18,6 +18,9 @@ public static class ParameterizedSqlSubQueries
         }
     }
 
+    /// <summary>
+    /// Builds an ORDER BY clause. Throws if a column name is not a plain SQL identifier (see <see cref="ColumnSort.SqlSortString"/>).
+    /// </summary>
     [Pure]
     public static ParameterizedSql CreateOrderByClause(OrderByColumns sortOrder)
         => sortOrder.Columns.None()
