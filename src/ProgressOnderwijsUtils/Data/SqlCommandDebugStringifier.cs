@@ -85,11 +85,12 @@ public static class SqlCommandDebugStringifier
 
     /// <summary>
     /// Creates an exception whose message contains the failed command's text. Argument values are included as configured by the
-    /// <see cref="ISqlCommandTracer.ArgumentInclusion"/> of the command's connection, or included if the connection has no tracer.
+    /// <see cref="ISqlCommandTracer.ArgumentInclusion"/> of the command's connection, and excluded if the connection has no tracer,
+    /// because argument values often contain personal data and exception messages usually end up in logs.
     /// </summary>
     public static ParameterizedSqlExecutionException ExceptionWithTextAndArguments(string message, SqlCommand failedCommand, Exception? innerException)
     {
-        var argumentInclusion = failedCommand.Connection?.Tracer()?.ArgumentInclusion ?? SqlTracerAgumentInclusion.IncludingArgumentValues;
+        var argumentInclusion = failedCommand.Connection?.Tracer()?.ArgumentInclusion ?? SqlTracerAgumentInclusion.ExcludingArgumentValues;
         var debugFriendlyCommandText = DebugFriendlyCommandText(failedCommand, argumentInclusion);
         var timeoutMessage = innerException.IsSqlTimeoutException() ? $"\nCOMMAND TIMEOUT: {failedCommand.CommandTimeout}s" : "";
         return new($"{message}{timeoutMessage}\n\nSqlCommandText:\n{debugFriendlyCommandText}", innerException);
