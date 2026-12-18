@@ -29,10 +29,10 @@ public sealed class SecurityHeadersMiddleware
         if (options.XContentTypeOptions != null) {
             context.Response.Headers[HeaderNames.XContentTypeOptions] = options.XContentTypeOptions;
         }
-        if (options.ReferrerPolicy != null) {
+        if (options.CrossOriginEmbedderPolicy != null) {
             context.Response.Headers["Cross-Origin-Embedder-Policy"] = options.CrossOriginEmbedderPolicy;
         }
-        if (options.ReferrerPolicy != null) {
+        if (options.CrossOriginOpenerPolicy != null) {
             context.Response.Headers["Cross-Origin-Opener-Policy"] = options.CrossOriginOpenerPolicy;
         }
 
