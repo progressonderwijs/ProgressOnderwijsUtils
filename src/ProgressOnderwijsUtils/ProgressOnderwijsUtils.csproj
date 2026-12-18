@@ -2,7 +2,7 @@
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup Label="Configuration">
     <Version>$(ProgressOnderwijsUtilsVersion)</Version>
-    <PackageReleaseNotes>Update NuGet packages</PackageReleaseNotes>
+    <PackageReleaseNotes>SimplerHash.MD5VerifyHash compares in constant time; documented that SimplerHash is not for security purposes</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils</Title>
     <Description>Collection of utilities developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
