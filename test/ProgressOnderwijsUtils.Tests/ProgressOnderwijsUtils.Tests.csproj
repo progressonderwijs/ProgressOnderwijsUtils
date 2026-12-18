@@ -12,6 +12,7 @@
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <ProjectReference Include="..\..\src\ProgressOnderwijsUtils\ProgressOnderwijsUtils.csproj" />
     <ProjectReference Include="..\..\src\ProgressOnderwijsUtils.Metrics\ProgressOnderwijsUtils.Metrics.csproj" />
+    <ProjectReference Include="..\..\src\ProgressOnderwijsUtils.AspNetCore\ProgressOnderwijsUtils.AspNetCore.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Update="testCert.pfx">
