@@ -3,8 +3,8 @@
   <PropertyGroup>
     <Description>Collection of Roslyn analyzers developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
-    <PackageReleaseNotes>Ship the analyzer only as an analyzer, no longer also as a compile reference under lib/</PackageReleaseNotes>
-    <Version>2.16.0</Version>
+    <PackageReleaseNotes>Update NuGet packages</PackageReleaseNotes>
+    <Version>2.17.0</Version>
     <TargetFramework>netstandard2.0</TargetFramework>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <NoWarn>$(NoWarn), RS1038</NoWarn>
