@@ -57,7 +57,8 @@ public static class SsoProcessor
 
         XElement xml;
         try {
-            xml = XElement.Parse(rawXml);
+            using var reader = CreateUntrustedXmlReader(rawXml);
+            xml = XElement.Load(reader);
         } catch (XmlException e) {
             return Maybe.Error($"Invalid XML: {e.Message}");
         }
@@ -71,7 +72,9 @@ public static class SsoProcessor
         var doc = new XmlDocument {
             PreserveWhitespace = true,
         };
-        doc.LoadXml(rawXml);
+        using (var reader = CreateUntrustedXmlReader(rawXml)) {
+            doc.Load(reader);
+        }
 
         var signatureElements = doc.GetElementsByTagName("Signature", "http://www.w3.org/2000/09/xmldsig#").Cast<XmlElement>().ToArray();
         if (signatureElements.Length != 1) {
@@ -126,6 +129,18 @@ public static class SsoProcessor
             }
         );
     }
+
+    /// <summary>
+    /// SAML 2.0 forbids DTDs in messages (core, section 1.3.1); prohibiting them rules out entity expansion before the signature is checked.
+    /// </summary>
+    static XmlReader CreateUntrustedXmlReader(string rawXml)
+        => XmlReader.Create(
+            new StringReader(rawXml),
+            new() {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+            }
+        );
 
     static (string? inresponseTo, DateTime notOnOrAfter) GetSubjectConfirmationData(XElement assertion)
     {
