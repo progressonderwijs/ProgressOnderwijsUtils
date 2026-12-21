@@ -8,8 +8,20 @@ public readonly struct ColumnSort : IEquatable<ColumnSort>
     public string? ColumnName { get; } //intrinsically nullable due to binary serialization
     public SortDirection SortDirection { get; }
 
+    /// <summary>
+    /// The column and direction as an ORDER BY term, e.g. <c>naam Asc</c>.
+    /// Throws if <see cref="ColumnName"/> is not a plain SQL identifier or <see cref="SortDirection"/> is not a defined value,
+    /// because the result is pasted into SQL text unescaped.
+    /// </summary>
     public string SqlSortString()
-        => $"{ColumnName} {SortDirection}";
+        => $"{ParameterizedSql.UnescapedSqlIdentifier(ColumnName.AssertNotNull()).CommandText()} {SqlSortDirection(SortDirection)}";
+
+    static string SqlSortDirection(SortDirection direction)
+        => direction switch {
+            SortDirection.Asc => "Asc",
+            SortDirection.Desc => "Desc",
+            _ => throw new ArgumentOutOfRangeException(nameof(direction), direction, "Undefined sort direction"),
+        };
 
     public override string ToString()
         => $"[{ColumnName} {SortDirection}]";
