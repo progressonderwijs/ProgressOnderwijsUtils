@@ -6,6 +6,7 @@ namespace ProgressOnderwijsUtils.Markdown;
 /// <summary>
 /// Inline markdown without links. Strings and interpolated strings convert to this; their text is escaped.
 /// </summary>
+[DebuggerDisplay("{MarkdownInlineRenderer.Render(Nodes),nq}")]
 [InterpolatedStringHandler]
 public struct MarkdownText
 {
@@ -39,17 +40,12 @@ public struct MarkdownText
 
     public static implicit operator MarkdownText(string? text)
         => new(new TextInline(text ?? ""));
-
-    /// <summary>
-    /// The CommonMark for this content, for debugging: use a <see cref="MarkdownBuilder"/> to create a complete text.
-    /// </summary>
-    public readonly override string ToString()
-        => MarkdownInlineRenderer.Render(Nodes);
 }
 
 /// <summary>
 /// Inline markdown, possibly with links. Strings and interpolated strings convert to this; their text is escaped.
 /// </summary>
+[DebuggerDisplay("{MarkdownInlineRenderer.Render(Nodes),nq}")]
 [InterpolatedStringHandler]
 public struct MarkdownInline
 {
@@ -90,17 +86,12 @@ public struct MarkdownInline
 
     public static implicit operator MarkdownInline(MarkdownText content)
         => new(content.Nodes);
-
-    /// <summary>
-    /// The CommonMark for this content, for debugging: use a <see cref="MarkdownBuilder"/> to create a complete text.
-    /// </summary>
-    public readonly override string ToString()
-        => MarkdownInlineRenderer.Render(Nodes);
 }
 
 /// <summary>
 /// The content of a list item: either inline content, or the blocks of a <see cref="MarkdownBuilder"/>.
 /// </summary>
+[DebuggerDisplay("{Blocks.ToCommonMark(),nq}")]
 [InterpolatedStringHandler]
 public struct MarkdownListItem
 {
@@ -151,7 +142,4 @@ public struct MarkdownListItem
 
     public static implicit operator MarkdownListItem(MarkdownBuilder blocks)
         => new(blocks);
-
-    public readonly override string ToString()
-        => Blocks.ToCommonMark();
 }

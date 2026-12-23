@@ -4,6 +4,7 @@ namespace ProgressOnderwijsUtils.Markdown;
 /// Builds CommonMark text (https://spec.commonmark.org/) out of blocks such as paragraphs and lists. Nesting that CommonMark does not support does not compile.
 /// Builders are immutable: every method returns a new builder. Blocks without content are not rendered.
 /// </summary>
+[DebuggerDisplay("{ToCommonMark(),nq}")]
 public sealed partial class MarkdownBuilder
 {
     readonly MarkdownBlock[] blocks;
@@ -112,9 +113,6 @@ public sealed partial class MarkdownBuilder
     [Pure]
     public string ToCommonMark()
         => MarkdownBlock.RenderAll(blocks, "\n\n");
-
-    public override string ToString()
-        => ToCommonMark();
 
     [GeneratedRegex("^[ \t]+$", RegexOptions.Multiline)]
     private static partial Regex WhitespaceOnlyLines();
