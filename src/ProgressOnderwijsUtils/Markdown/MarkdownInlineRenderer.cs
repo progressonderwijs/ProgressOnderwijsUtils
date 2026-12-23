@@ -254,7 +254,7 @@ sealed partial class MarkdownInlineRenderer
             var mustEscape = rune.Value switch {
                 '\\' or '`' or '*' or '_' or '[' or ']' or '<' or '~' or '|' => true,
                 '#' => previous is not { } letter || !Rune.IsLetterOrDigit(letter), // "C#" is fine, but not at the start or end of a heading
-                '&' => EntityLike().Match(text, position) is { Success: true, Index: var index, } && index == position,
+                '&' => EntityLikeAtPosition().IsMatch(text, position),
                 '-' or '+' or '>' => output.Length == 0,
                 _ => position == listDelimiterPosition,
             };
@@ -314,4 +314,8 @@ sealed partial class MarkdownInlineRenderer
 
     [GeneratedRegex(@"&(?=#?[A-Za-z0-9]+;)")]
     private static partial Regex EntityLike();
+
+    // Without \G this would search the rest of the text for every ampersand.
+    [GeneratedRegex(@"\G&#?[A-Za-z0-9]+;")]
+    private static partial Regex EntityLikeAtPosition();
 }

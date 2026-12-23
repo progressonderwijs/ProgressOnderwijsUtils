@@ -108,6 +108,22 @@ public sealed class MarkdownTest
         PAssert.That(() => new MarkdownBuilder().CodeBlock("a b\n`c#", "x").ToCommonMark() == "```abc#\nx\n```");
     }
 
+    [Theory]
+    [InlineData("x", "```\nx\n```")]
+    [InlineData("x\n", "```\nx\n```")]
+    [InlineData("x\r\n", "```\nx\n```")]
+    [InlineData("x\n\n", "```\nx\n\n```")]
+    public void CodeBlockDoesNotAddABlankLineAfterAFinalLineBreak(string code, string expected)
+        => PAssert.That(() => new MarkdownBuilder().CodeBlock(code).ToCommonMark() == expected);
+
+    [Fact]
+    public void ManyAmpersandsAreEscapedCorrectly()
+    {
+        // This takes about half a minute if every ampersand searches the rest of the text.
+        var ampersands = new string('&', 40_000);
+        AssertInline($"{ampersands}amp;", $@"{ampersands[1..]}\&amp;");
+    }
+
     [Fact]
     public void ExclamationMarkBeforeLinkDoesNotMakeAnImage()
         => AssertInline($"Look!{Md.Link("x", docs)}", @"Look\![x](https://example.com/docs?a=1&b=2)");

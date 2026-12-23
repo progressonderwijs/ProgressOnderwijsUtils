@@ -93,7 +93,8 @@ public sealed partial class MarkdownBuilder
         var info = string.Concat(language.Where(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '#' or '.' or '_'));
         var fence = new string('`', Math.Max(3, MarkdownInlineRenderer.LongestBacktickRun(code) + 1));
         var normalizedCode = WhitespaceOnlyLines().Replace(code.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\0', '\uFFFD'), "");
-        return With(new LeafBlock($"{fence}{info}\n{normalizedCode}\n{fence}"));
+        var lineEnd = normalizedCode.EndsWith('\n') ? "" : "\n";
+        return With(new LeafBlock($"{fence}{info}\n{normalizedCode}{lineEnd}{fence}"));
     }
 
     /// <summary>
