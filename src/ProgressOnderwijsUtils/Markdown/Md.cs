@@ -6,6 +6,8 @@ namespace ProgressOnderwijsUtils.Markdown;
 /// <remarks>
 /// An interpolated string passed directly to Bold or Italic may not contain links, because the compiler then picks the overload without links.
 /// If you need that, use a cast: <c>Md.Bold((MarkdownInline)$"see {Md.Link("the docs", uri)}")</c>.
+/// Pass interpolated strings containing markdown elements directly, or assign them to <see cref="MarkdownInline"/> or <see cref="MarkdownText"/> variables.
+/// If such an interpolation becomes a <see cref="string"/> first (for example via <c>var text = $"..."</c> or string concatenation), its markdown elements become type names instead of rendered markdown.
 /// </remarks>
 public static class Md
 {
