@@ -195,7 +195,7 @@ public sealed class MaybeTests
     [Fact]
     public void OkWhenNotNull_with_an_error_unwraps_a_nonnull_nullable_struct()
     {
-        Maybe<int, string> maybe = Maybe.OkWhenNotNull((int?)3, () => "null");
+        var maybe = Maybe.OkWhenNotNull((int?)3, () => "null");
         PAssert.That(() => maybe.Contains(3));
     }
 
@@ -253,7 +253,7 @@ public sealed class MaybeTests
     [Fact]
     public void ErrorWhenNotNull_unwraps_a_nonnull_nullable_struct()
     {
-        Maybe<Unit, int> maybe = Maybe.ErrorWhenNotNull((int?)3);
+        var maybe = Maybe.ErrorWhenNotNull((int?)3);
         PAssert.That(() => maybe.ContainsError(3));
     }
 
@@ -268,7 +268,7 @@ public sealed class MaybeTests
     [Fact]
     public void ErrorWhenNotNull_with_an_ok_value_unwraps_a_nonnull_nullable_struct()
     {
-        Maybe<string, int> maybe = Maybe.ErrorWhenNotNull((int?)3, () => "null");
+        var maybe = Maybe.ErrorWhenNotNull((int?)3, () => "null");
         PAssert.That(() => maybe.ContainsError(3));
     }
 
