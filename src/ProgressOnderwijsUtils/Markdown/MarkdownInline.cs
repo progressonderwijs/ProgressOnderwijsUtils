@@ -105,16 +105,15 @@ public struct MarkdownInline
 public struct MarkdownListItem
 {
     MarkdownInline inline;
-    readonly MarkdownBuilder? blocks;
 
     internal readonly MarkdownBuilder Blocks
-        => blocks ?? new MarkdownBuilder().Paragraph(inline);
+        => field ?? new MarkdownBuilder().Paragraph(inline);
 
     MarkdownListItem(MarkdownInline inline)
         => this.inline = inline;
 
     MarkdownListItem(MarkdownBuilder blocks)
-        => this.blocks = blocks;
+        => Blocks = blocks;
 
     [EditorBrowsable(EditorBrowsableState.Never)]
     public MarkdownListItem(int literalLength, int formattedCount)
