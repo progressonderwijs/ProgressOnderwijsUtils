@@ -1,0 +1,38 @@
+# Students
+
+## Get `student`
+
+Pass `id`, see [the docs](https://example.com/docs?a=1&b=2). This is **required**, _at most 10 **digits**_ & \<not> \*optional\*.
+
+- first
+- second _item_
+- third
+  1. one
+  2. two
+
+* another list
+
+* with code
+
+  ```json
+  {
+
+    "id": 1
+  }
+  ```
+
+> Quoted
+
+> ### Title
+>
+> Text
+
+___
+
+[![logo](img/logo%20\(1\).png)](#anchor)
+
+````
+```
+fenced
+```
+````
