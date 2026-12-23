@@ -36,7 +36,7 @@ public sealed class SsoProcessorGetAttributesTest
     public void Response_that_violates_the_schema_is_rejected()
     {
         var response = validResponse.BuildResponse(validResponse.BuildAssertion());
-        response.Attribute("Version")!.Remove();
+        response.Attribute("Version").AssertNotNull().Remove();
         PAssert.That(() => ErrorOf(SsoProcessor.GetAttributes(SamlResponseBuilder.Encode(response), idpCertificate)).StartsWith("Response invalid", StringComparison.Ordinal));
     }
 
