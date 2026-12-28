@@ -229,7 +229,7 @@ public sealed class ConnectionPoolCountersTest
         var pool = registry.For(connectionString, TestPool.ReadWrite);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-        using var first = Open(connectionString);
+        await using var first = Open(connectionString);
         await using var second = new SqlConnection(connectionString);
         var opening = second.OpenAsync(cancellation.Token);
         PAssert.That(() => pool.Pending == 1 && pool.InUse == 1);
