@@ -82,7 +82,7 @@ public sealed class ConnectionPoolUsageTest
         using (var waiting = new SqlConnection()) {
             alphaReadWrite.OpenStarted(waiting); // someone is waiting for a connection from the readwrite pool
             usage.Measurement();
-            alphaReadWrite.OpenFailed();
+            alphaReadWrite.OpenAbandoned(waiting);
         }
 
         clock.Advance(1);

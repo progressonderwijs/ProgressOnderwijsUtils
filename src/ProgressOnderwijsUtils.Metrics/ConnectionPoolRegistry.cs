@@ -96,13 +96,15 @@ public sealed class ConnectionPoolRegistry<TDatabase, TPool>(Func<string, TDatab
         }
     }
 
+    /// <summary>
+    /// Searches by connection and not by connection string: by now SqlClient has left the password out of that string,
+    /// and it is empty when the caller already disposed the connection. Only the pool that counted the connection as
+    /// pending reacts.
+    /// </summary>
     internal void OpenFailed(SqlConnection conn)
     {
-        if (byConnectionString.TryGetValue(conn.ConnectionString, out var counters)) {
-            if (conn.State is System.Data.ConnectionState.Closed) {
-                conn.StateChange -= counters.StateChangeHandler;
-            }
-            counters.OpenFailed();
+        foreach (var counters in All) {
+            counters.OpenAbandoned(conn);
         }
     }
 

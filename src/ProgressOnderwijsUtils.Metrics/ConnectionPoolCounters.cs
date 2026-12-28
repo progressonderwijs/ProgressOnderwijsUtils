@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 
@@ -15,6 +16,28 @@ public sealed class ConnectionPoolCounters<TDatabase, TPool>
     where TDatabase : struct, Enum
     where TPool : struct, Enum
 {
+    /// <summary>
+    /// The connections counted in <see cref="Pending"/>; only the event that removes a connection lowers that level.
+    /// Counters alone would drift for good, because the events of SqlClient do not pair up for an OpenAsync:
+    /// <list type="bullet">
+    /// <item>A cancelled open is reported as completed, when its connection string no longer identifies the pool: the
+    /// password is left out of it, and it is empty once the connection is disposed.</item>
+    /// <item>An open that fails right away is reported as failed twice.</item>
+    /// <item>The completion of a succeeded open can arrive after the connection was already closed again, and then
+    /// looks like a cancelled one.</item>
+    /// </list>
+    /// This is on the hot path of every open, and costs about 30 ns and 40 bytes more than counters alone (39 instead
+    /// of 7 ns, measured on a single thread): negligible next to the round trip of the query that follows.
+    /// Considered, but not worth their complexity:
+    /// <list type="bullet">
+    /// <item>Skipping it for a synchronous open, which always ends with exactly one event: that takes a second way of
+    /// counting, for opens that are increasingly replaced by asynchronous ones.</item>
+    /// <item>An array of slots claimed with compare-and-swap: 20 ns and no allocation, but it needs a fallback for when
+    /// more connections are waiting than there are slots.</item>
+    /// </list>
+    /// </summary>
+    readonly ConcurrentDictionary<DbConnection, bool> pendingOpens = new(ReferenceEqualityComparer.Instance);
+
     int inUse;
     int pending;
     long opened;
@@ -85,7 +108,7 @@ public sealed class ConnectionPoolCounters<TDatabase, TPool>
     void OnStateChange(object sender, StateChangeEventArgs change)
     {
         if (change.CurrentState is ConnectionState.Open && change.OriginalState is not ConnectionState.Open) {
-            _ = Interlocked.Decrement(ref pending);
+            _ = EndPending((DbConnection)sender);
             _ = Interlocked.Increment(ref opened);
             _ = Interlocked.Increment(ref inUse);
         } else if (change.CurrentState is ConnectionState.Closed && change.OriginalState is not ConnectionState.Closed) {
@@ -102,9 +125,27 @@ public sealed class ConnectionPoolCounters<TDatabase, TPool>
     {
         connection.StateChange -= StateChangeHandler;
         connection.StateChange += StateChangeHandler;
-        _ = Interlocked.Increment(ref pending);
+        if (pendingOpens.TryAdd(connection, true)) {
+            _ = Interlocked.Increment(ref pending);
+        }
     }
 
-    internal void OpenFailed()
-        => Interlocked.Decrement(ref pending);
+    /// <summary>
+    /// For an open that ended without opening the connection: it failed or was cancelled.
+    /// </summary>
+    internal void OpenAbandoned(DbConnection connection)
+    {
+        if (EndPending(connection) && connection.State is ConnectionState.Closed) {
+            connection.StateChange -= StateChangeHandler;
+        }
+    }
+
+    bool EndPending(DbConnection connection)
+    {
+        if (!pendingOpens.TryRemove(connection, out _)) {
+            return false;
+        }
+        _ = Interlocked.Decrement(ref pending);
+        return true;
+    }
 }

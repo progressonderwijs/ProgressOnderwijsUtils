@@ -260,10 +260,7 @@ public sealed class MetricsCollector<TEndpoint, TDatabase, TPool> : IDisposable
             case SqlClientConnectionOpenBefore { Connection: { } connection, } openBefore:
                 pools.OpenStarted(connection, openBefore.Operation);
                 break;
-            // An empty OperationId means nobody listened when this open started, so it was never pending. When another
-            // subscriber did listen, a failing open that started just before the collector started still makes pending
-            // one too low; the collector starts before the host does, so such an open practically does not exist.
-            case SqlClientConnectionOpenError { Connection: { } connection, } openError when openError.OperationId != Guid.Empty:
+            case SqlClientConnectionOpenError { Connection: { } connection, }:
                 pools.OpenFailed(connection);
                 break;
         }
