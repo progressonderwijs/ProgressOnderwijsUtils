@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using ProgressOnderwijsUtils.Metrics;
 using ProgressOnderwijsUtils.Tests.Data;
 
@@ -200,21 +202,110 @@ public sealed class ConnectionPoolCountersTest
         PAssert.That(() => pool.InUse == 0 && pool.Pending == 0 && pool.Opened == 0);
     }
 
+    [Fact]
+    public async Task An_asynchronous_open_is_counted_like_a_synchronous_one()
+    {
+        using var collector = StartedCollector();
+        var connectionString = PoolOfOne();
+        var pool = registry.For(connectionString, TestPool.ReadWrite);
+
+        await using (var connection = new SqlConnection(connectionString)) {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            PAssert.That(() => pool.InUse == 1 && pool.Pending == 0 && pool.Opened == 1);
+        }
+
+        PAssert.That(() => pool.InUse == 0 && pool.Pending == 0);
+    }
+
     /// <summary>
-    /// SqlClient reports a cancelled OpenAsync as succeeded while the connection never opens, which would leave it
-    /// pending forever; so an asynchronous open of a measured pool is refused before it is counted.
+    /// SqlClient reports a cancelled OpenAsync as completed while the connection never opened; it must not stay
+    /// pending forever.
     /// </summary>
     [Fact]
-    public async Task An_asynchronous_open_of_a_registered_pool_is_refused_and_not_counted()
+    public async Task An_asynchronous_open_that_is_cancelled_while_waiting_is_no_longer_pending()
+    {
+        using var collector = StartedCollector();
+        var connectionString = PoolOfOne();
+        var pool = registry.For(connectionString, TestPool.ReadWrite);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        await using var first = Open(connectionString);
+        await using var second = new SqlConnection(connectionString);
+        var opening = second.OpenAsync(cancellation.Token);
+        PAssert.That(() => pool.Pending == 1 && pool.InUse == 1);
+
+        await cancellation.CancelAsync();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+        await WaitUntil(() => pool.Pending == 0);
+
+        PAssert.That(() => pool.InUse == 1 && pool.Pending == 0 && pool.Opened == 1);
+    }
+
+    /// <summary>
+    /// With SQL authentication SqlClient leaves the password out of the connection string as soon as the open has
+    /// started, and disposing empties it; the end of the open must find its pool nevertheless.
+    /// The server accepts the connection but never answers, so the open waits until it is cancelled.
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_open_with_a_password_is_no_longer_pending_even_when_disposed_at_once()
+    {
+        using var collector = StartedCollector();
+        using var silentServer = new TcpListener(IPAddress.Loopback, 0);
+        silentServer.Start();
+        var connectionString = new SqlConnectionStringBuilder {
+            DataSource = $"tcp:127.0.0.1,{((IPEndPoint)silentServer.LocalEndpoint).Port}",
+            UserID = "nobody",
+            Password = "irrelevant",
+            ApplicationName = $"{nameof(ConnectionPoolCountersTest)}-{Guid.NewGuid():N}",
+            ConnectTimeout = 15,
+        }.ConnectionString;
+        var pool = registry.For(connectionString, TestPool.ReadWrite);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        await using (var connection = new SqlConnection(connectionString)) {
+            var opening = connection.OpenAsync(cancellation.Token);
+            PAssert.That(() => pool.Pending == 1);
+
+            await cancellation.CancelAsync();
+            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+        }
+        await WaitUntil(() => pool.Pending == 0);
+
+        PAssert.That(() => pool.InUse == 0 && pool.Pending == 0 && pool.Opened == 0);
+    }
+
+    [Fact]
+    public async Task An_asynchronous_open_with_an_already_cancelled_token_is_not_pending()
     {
         using var collector = StartedCollector();
         var connectionString = PoolOfOne();
         var pool = registry.For(connectionString, TestPool.ReadWrite);
         await using var connection = new SqlConnection(connectionString);
 
-        _ = await Assert.ThrowsAsync<NotSupportedException>(() => connection.OpenAsync(TestContext.Current.CancellationToken));
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connection.OpenAsync(new CancellationToken(true)));
 
         PAssert.That(() => pool.InUse == 0 && pool.Pending == 0 && pool.Opened == 0);
+    }
+
+    /// <summary>
+    /// SqlClient reports the error twice when OpenAsync fails before it has to wait, as it does here on a connection
+    /// that is already open; the level must not drop below zero.
+    /// </summary>
+    [Fact]
+    public async Task An_asynchronous_open_that_fails_right_away_is_only_ended_once()
+    {
+        using var collector = StartedCollector();
+        // Otherwise SqlClient leaves the password out of the connection string after the first open (as on the CI, with
+        // SQL authentication), and the second open can no longer find its pool.
+        var connectionString = new SqlConnectionStringBuilder(PoolOfOne()) { PersistSecurityInfo = true, }.ConnectionString;
+        var pool = registry.For(connectionString, TestPool.ReadWrite);
+        await using var connection = Open(connectionString);
+
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => connection.OpenAsync(TestContext.Current.CancellationToken));
+        PAssert.That(() => pool.InUse == 1 && pool.Pending == 0 && pool.Opened == 1);
+
+        await connection.CloseAsync();
+        PAssert.That(() => pool.InUse == 0);
     }
 
     [Fact]

@@ -73,36 +73,33 @@ public sealed class ConnectionPoolRegistry<TDatabase, TPool>(Func<string, TDatab
         }
     }
 
-    /// <summary>
-    /// Only a synchronous open is counted. SqlClient reports a cancelled OpenAsync as succeeded while the connection
-    /// never opens, so it would stay pending forever; rather than silently counting too high, an asynchronous open of
-    /// a registered pool is refused.
-    /// </summary>
-    /// <param name="conn">The connection that is about to open.</param>
-    /// <param name="operation">The SqlClient method that opens it, as its open event names it.</param>
-    internal void OpenStarted(SqlConnection conn, string operation)
+    internal void OpenStarted(SqlConnection conn)
     {
         if (byConnectionString.TryGetValue(conn.ConnectionString, out var counters)) {
-            if (operation.EndsWith("Async", StringComparison.Ordinal)) {
-                throw new NotSupportedException(
-                    $"""
-                    The connection to database {counters.Catalog} cannot be opened asynchronously while its pool is measured:
-                    a cancelled OpenAsync would be counted as waiting for a connection forever.
-                    Open the connection with Open(), or do not register its connection string in the {nameof(ConnectionPoolRegistry<,>)}.
-                    """
-                );
-            }
             counters.OpenStarted(conn);
         }
     }
 
+    /// <summary>
+    /// SqlClient reports a cancelled OpenAsync as completed, while the connection never opened. An open that did
+    /// succeed was already counted by the StateChange event of the connection.
+    /// </summary>
+    internal void OpenCompleted(SqlConnection conn)
+    {
+        if (conn.State is not System.Data.ConnectionState.Open) {
+            OpenFailed(conn);
+        }
+    }
+
+    /// <summary>
+    /// Searches by connection and not by connection string: by now SqlClient has left the password out of that string,
+    /// and it is empty when the caller already disposed the connection. Only the pool that counted the connection as
+    /// pending reacts.
+    /// </summary>
     internal void OpenFailed(SqlConnection conn)
     {
-        if (byConnectionString.TryGetValue(conn.ConnectionString, out var counters)) {
-            if (conn.State is System.Data.ConnectionState.Closed) {
-                conn.StateChange -= counters.StateChangeHandler;
-            }
-            counters.OpenFailed();
+        foreach (var counters in All) {
+            counters.OpenAbandoned(conn);
         }
     }
 

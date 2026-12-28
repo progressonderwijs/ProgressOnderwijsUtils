@@ -236,7 +236,7 @@ public sealed class MetricsCollector<TEndpoint, TDatabase, TPool> : IDisposable
                             if (!disposed && string.Equals(diagnostics.Name, "SqlClientDiagnosticListener", StringComparison.Ordinal)) {
                                 var sqlClientSubscription = diagnostics.Subscribe(
                                     new NextObserver<KeyValuePair<string, object?>>(SqlClientEvent),
-                                    name => name is SqlClientConnectionOpenBefore.Name or SqlClientConnectionOpenError.Name
+                                    name => name is SqlClientConnectionOpenBefore.Name or SqlClientConnectionOpenAfter.Name or SqlClientConnectionOpenError.Name
                                 );
                                 sqlClientSubscriptions.Add(sqlClientSubscription);
                             }
@@ -247,9 +247,10 @@ public sealed class MetricsCollector<TEndpoint, TDatabase, TPool> : IDisposable
     }
 
     /// <summary>
-    /// Only the start and the failure of an open are needed: from the start on the pool follows the connection itself
-    /// through its StateChange event. Thus the pool is only looked up while the connection string still holds the
-    /// password, and an open never has to be matched to its end through a lookup on its OperationId.
+    /// From the start of an open on, the pool follows the connection itself through its StateChange event; the other
+    /// events only matter for an open that fails or is cancelled, which raises none. Thus the pool is only looked up while
+    /// the connection string still holds the password, and an open never has to be matched to its end through a lookup on
+    /// its OperationId.
     /// Without a subscriber SqlClient skips these events altogether, so a process whose collector does not run pays
     /// nothing. Connections that are already open when the collector starts are not counted:
     /// <see cref="ConnectionPoolCounters{TDatabase,TPool}.InUse"/> is too low until they are closed.
@@ -257,13 +258,13 @@ public sealed class MetricsCollector<TEndpoint, TDatabase, TPool> : IDisposable
     void SqlClientEvent(KeyValuePair<string, object?> sqlClientEvent)
     {
         switch (sqlClientEvent.Value) {
-            case SqlClientConnectionOpenBefore { Connection: { } connection, } openBefore:
-                pools.OpenStarted(connection, openBefore.Operation);
+            case SqlClientConnectionOpenBefore { Connection: { } connection, }:
+                pools.OpenStarted(connection);
                 break;
-            // An empty OperationId means nobody listened when this open started, so it was never pending. When another
-            // subscriber did listen, a failing open that started just before the collector started still makes pending
-            // one too low; the collector starts before the host does, so such an open practically does not exist.
-            case SqlClientConnectionOpenError { Connection: { } connection, } openError when openError.OperationId != Guid.Empty:
+            case SqlClientConnectionOpenAfter { Connection: { } connection, }:
+                pools.OpenCompleted(connection);
+                break;
+            case SqlClientConnectionOpenError { Connection: { } connection, }:
                 pools.OpenFailed(connection);
                 break;
         }
