@@ -124,10 +124,12 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         var root = Root(localReference);
         var declarator = root.DescendantsAndSelf().OfType<IVariableDeclaratorOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localReference.Local));
         var value = declarator?.GetVariableInitializer()?.Value;
-        return value != null
-            && MayHoldUnmarkedError(value, value)
-            && !root.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
-                .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, localReference.Local) && ErrorIsPassedOnOrSettled(reference));
+        if (value == null || !MayHoldUnmarkedError(value, value)) {
+            return false;
+        }
+        var errorIsPassedOnOrSettled = root.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
+            .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, localReference.Local) && ErrorIsPassedOnOrSettled(reference));
+        return !errorIsPassedOnOrSettled;
     }
 
     /// <summary>Whether this use of the Maybe returns it, gives it to other code, asserts that it is ok, or marks the transaction.</summary>
@@ -172,7 +174,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     }
 
     static bool IsReceiverArgument(IInvocationOperation invocation, IOperation argument)
-        => invocation is { Instance: null, TargetMethod.IsExtensionMethod: true, } && invocation.Arguments.FirstOrDefault() == argument;
+        => invocation is { Instance: null, TargetMethod.IsExtensionMethod: true, Arguments.Length: > 0, } && invocation.Arguments[0] == argument;
 
     /// <summary>
     /// An error that is inspected instead of handled by a lambda counts as dealt with when the rest of the function marks the transaction, throws, or
@@ -302,7 +304,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     }
 
     static IOperation? Receiver(IInvocationOperation invocation)
-        => invocation.Instance ?? (invocation.TargetMethod.IsExtensionMethod ? invocation.Arguments.FirstOrDefault()?.Value : null);
+        => invocation.Instance ?? (invocation is { TargetMethod.IsExtensionMethod: true, Arguments.Length: > 0, } ? invocation.Arguments[0].Value : null);
 
     static IOperation EnclosingFunction(IOperation operation)
     {
