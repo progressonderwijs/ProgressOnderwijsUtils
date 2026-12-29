@@ -111,7 +111,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe, is returned.</summary>
+    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe without consuming its error, is returned.</summary>
     static bool MaybeIsReturned(IOperation maybe)
     {
         var current = maybe;
@@ -124,10 +124,12 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 case IConversionOperation or IParenthesizedOperation or IAwaitOperation:
                     current = current.Parent;
                     break;
-                case IArgumentOperation { Parent: IInvocationOperation invocation, } argument when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type):
+                case IArgumentOperation { Parent: IInvocationOperation invocation, } argument
+                    when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type) && !consumersWithErrorHandler.Contains(invocation.TargetMethod.Name):
                     current = invocation;
                     break;
-                case IInvocationOperation invocation when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type):
+                case IInvocationOperation invocation
+                    when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type) && !consumersWithErrorHandler.Contains(invocation.TargetMethod.Name):
                     current = invocation;
                     break;
                 default:
@@ -252,7 +254,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             .SelectMany(statement => statement.DescendantsAndSelf())
             .Where(o => o.Syntax.SpanStart > invocation.Syntax.SpanStart)
             .Any(
-                o => o is IThrowOperation
+                o => Throws(o)
                     || o is IInvocationOperation later
                     && (later.TargetMethod.Name == markTransactionAsFailed
                         || later.TargetMethod is { Name: "Error", ContainingType.Name: "Maybe", })
@@ -358,8 +360,13 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             .SelectMany(argument => argument.Value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>().Take(1))
             .Any(
                 handler => handler.Body.Descendants().OfType<IInvocationOperation>().Any(o => o.TargetMethod.Name == markTransactionAsFailed)
-                    || Unwrap(handler.Body.Operations.LastOrDefault()) is IThrowOperation
+                    || handler.Body.Operations.Any(statement => Unwrap(statement) is { } unconditional && Throws(unconditional))
             );
+
+    /// <summary>A call to a method marked [DoesNotReturn] always throws, just like a throw itself.</summary>
+    static bool Throws(IOperation operation)
+        => operation is IThrowOperation
+            || operation is IInvocationOperation { TargetMethod: var method, } && method.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "DoesNotReturnAttribute");
 
     static IOperation? Unwrap(IOperation? operation)
         => operation switch {

@@ -45,6 +45,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
                     static Maybe<TOk, TErr> MarkTransactionAsFailedWhenError<TOk, TErr>(this Maybe<TOk, TErr> maybe, PDbTransactionWriter conn) => maybe;
                     static Maybe<TOk, TErr> CommitDespiteError<TOk, TErr>(this Maybe<TOk, TErr> maybe, PDbTransactionWriter conn, string reason) => maybe;
                     static void Log(string message) { }
+                    [System.Diagnostics.CodeAnalysis.DoesNotReturn] static void Fail(string message) => throw new Exception(message);
                     static string lastError;
 
                     {{statements}}
@@ -108,6 +109,8 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static int Test(PDbTransactionWriter conn) => Write(conn).AssertOk();")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { var r = Write(conn); if (r.IsError()) { return Maybe.Error(r.AssertError()); } return r; }")]
     [InlineData("static int Test(PDbTransactionWriter conn) => Write(conn).Extract(o => o, e => throw new Exception(e));")]
+    [InlineData("static void Test(PDbTransactionWriter conn) => Write(conn).IfError(e => Fail(e));")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { if (Write(conn).IsError(out var e)) { Fail(e); } }")]
     public async Task Returning_or_throwing_the_error_is_accepted(string code)
     {
         var count = await CountErrors(code);
@@ -169,6 +172,13 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     {
         var ids = (await DiagnosticIds(code)).JoinStrings(", ");
         PAssert.That(() => ids == "POU1006");
+    }
+
+    [Fact]
+    public async Task Committing_despite_an_error_that_a_later_step_turns_into_ok_is_accepted()
+    {
+        var ids = (await DiagnosticIds("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).CommitDespiteError(conn, \"reason\").WhenErrorTry(e => Maybe.Ok(1).AsMaybeWithoutError<string>());")).JoinStrings(", ");
+        PAssert.That(() => ids == "");
     }
 
     [Theory]
