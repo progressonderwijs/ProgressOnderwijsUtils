@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ExpressionToCodeLib;
@@ -9,6 +10,9 @@ namespace ProgressOnderwijsUtils.Analyzers.Tests;
 public sealed class UnmarkedTransactionErrorAnalyzerTest
 {
     static async Task<int> CountErrors(string statements)
+        => (await DiagnosticIds(statements)).Count(id => id == UnmarkedTransactionErrorAnalyzer.Rule.Id);
+
+    static async Task<string[]> DiagnosticIds(string statements)
     {
         var source = $$"""
             using System;
@@ -45,7 +49,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
         var diagnostics = await DiagnosticHelper.GetDiagnostics(new UnmarkedTransactionErrorAnalyzer(), source);
         var compileErrors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()).ToArray();
         Assert.Empty(compileErrors);
-        return diagnostics.Count(d => d.Id == UnmarkedTransactionErrorAnalyzer.Rule.Id);
+        return diagnostics.Select(d => d.Id).Where(id => id.StartsWith("POU", StringComparison.Ordinal)).ToArray();
     }
 
     [Theory]
@@ -133,5 +137,54 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     {
         var count = await CountErrors(code);
         PAssert.That(() => count == 0);
+    }
+
+    [Theory]
+    [InlineData("static string Test() => ExecuteInTransaction(conn => Write(conn).ErrorOrNull());")]
+    [InlineData("static string[] Test() => ExecuteInTransaction(conn => Write(conn).Extract(_ => new string[0], e => new[] { e, }));")]
+    [InlineData("static (int, string) Test() => ExecuteInTransaction(conn => (1, Write(conn).ErrorOrNull()));")]
+    public async Task Returning_the_error_itself_to_a_transaction_runner_is_reported(string code)
+    {
+        var count = await CountErrors(code);
+        PAssert.That(() => count == 1);
+    }
+
+    [Theory]
+    [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).CommitDespiteError(conn, \"reason\");")]
+    [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).CommitDespiteError(conn, \"reason\").WhenOk(o => o + 1);")]
+    [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { var r = Write(conn).CommitDespiteError(conn, \"reason\"); return r; }")]
+    [InlineData("static Maybe<int, string> Test() => ExecuteInTransaction(conn => Write(conn).CommitDespiteError(conn, \"reason\"));")]
+    public async Task Committing_despite_an_error_that_is_returned_is_reported(string code)
+    {
+        var ids = (await DiagnosticIds(code)).JoinStrings(", ");
+        PAssert.That(() => ids == "POU1006");
+    }
+
+    [Theory]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var result = Write(conn); }")]
+    [InlineData("static async Task Test(PDbTransactionWriter conn) { var result = await WriteAsync(conn); }")]
+    public async Task A_written_maybe_in_a_local_that_is_never_read_is_reported(string code)
+    {
+        var count = await CountErrors(code);
+        PAssert.That(() => count == 1);
+    }
+
+    [Theory]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var result = Read(conn); }")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var failed = Write(conn).IsError(); if (failed) { conn.MarkTransactionAsFailed(); } }")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var error = Write(conn).ErrorOrNull(); if (error != null) { throw new Exception(error); } }")]
+    public async Task An_error_dealt_with_where_it_is_used_is_accepted(string code)
+    {
+        var count = await CountErrors(code);
+        PAssert.That(() => count == 0);
+    }
+
+    [Theory]
+    [InlineData("static void Test(PDbTransactionWriter conn, bool other) { if (Write(conn).IsError()) { Log(\"fout\"); } if (other) { conn.MarkTransactionAsFailed(); } }")]
+    [InlineData("static void Test(PDbTransactionWriter conn, bool other) { var ok = Write(conn).IsOk(); Log(ok.ToString()); if (other) { throw new Exception(); } }")]
+    public async Task A_mark_unrelated_to_the_inspected_error_is_reported(string code)
+    {
+        var count = await CountErrors(code);
+        PAssert.That(() => count == 1);
     }
 }

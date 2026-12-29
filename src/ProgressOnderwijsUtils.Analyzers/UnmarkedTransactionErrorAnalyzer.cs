@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -10,6 +11,8 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// <summary>
 /// A Maybe that may have written within a transaction must not have its error consumed without marking that transaction as failed, because the
 /// transaction would then be committed. Returning the Maybe is fine: the caller, and finally whatever runs the transaction, is then responsible.
+/// Returning just the error, as a nullable or in a collection, is fine too, except to whatever runs the transaction, which then commits.
+/// CommitDespiteError only settles an error that is consumed where it is called: a Maybe returned after it still rolls the transaction back.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
@@ -20,6 +23,17 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
 #pragma warning restore RS2008 // Enable analyzer release tracking
         "Transaction must be marked as failed",
         "'{0}' consumes the error of a Maybe that may have written in a transaction, without marking that transaction as failed",
+        "Functional",
+        DiagnosticSeverity.Warning,
+        true
+    );
+
+    public static readonly DiagnosticDescriptor CommitDespiteErrorRule = new(
+#pragma warning disable RS2008 // Enable analyzer release tracking - why would we care?
+        "POU1006",
+#pragma warning restore RS2008 // Enable analyzer release tracking
+        "CommitDespiteError has no effect on a returned Maybe",
+        "'CommitDespiteError' has no effect on a Maybe that is returned: whatever runs the transaction still rolls back on its error, so consume the error here",
         "Functional",
         DiagnosticSeverity.Warning,
         true
@@ -38,7 +52,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     );
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
-        => [Rule];
+        => [Rule, CommitDespiteErrorRule,];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -46,12 +60,17 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
         context.RegisterOperationAction(AnalyzeDiscard, OperationKind.SimpleAssignment);
+        context.RegisterOperationAction(AnalyzeUnreadLocal, OperationKind.VariableDeclarator);
     }
 
     static void AnalyzeInvocation(OperationAnalysisContext context)
     {
         var invocation = (IInvocationOperation)context.Operation;
         var name = invocation.TargetMethod.Name;
+        if (name == "CommitDespiteError" && Receiver(invocation) is { } committed && IsMaybeOrTaskOfMaybe(committed.Type) && MaybeIsReturned(invocation)) {
+            context.ReportDiagnostic(Diagnostic.Create(CommitDespiteErrorRule, NameLocation(invocation)));
+            return;
+        }
         var hasErrorHandler = consumersWithErrorHandler.Contains(name);
         if (!hasErrorHandler && !consumersToInspectResultOf.Contains(name)
             || Receiver(invocation) is not { } receiver
@@ -62,17 +81,57 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             || !hasErrorHandler && ErrorIsDealtWithAfter(invocation)) {
             return;
         }
-        var location = invocation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var nameSyntax, }, }
+        context.ReportDiagnostic(Diagnostic.Create(Rule, NameLocation(invocation), name));
+    }
+
+    static Location NameLocation(IInvocationOperation invocation)
+        => invocation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var nameSyntax, }, }
             ? nameSyntax.GetLocation()
             : invocation.Syntax.GetLocation();
-        context.ReportDiagnostic(Diagnostic.Create(Rule, location, name));
-    }
 
     static void AnalyzeDiscard(OperationAnalysisContext context)
     {
         var assignment = (ISimpleAssignmentOperation)context.Operation;
         if (assignment.Target is IDiscardOperation && IsMaybeOrTaskOfMaybe(assignment.Value.Type) && MayHoldUnmarkedError(assignment.Value, assignment.Value)) {
             context.ReportDiagnostic(Diagnostic.Create(Rule, assignment.Syntax.GetLocation(), "_ ="));
+        }
+    }
+
+    static void AnalyzeUnreadLocal(OperationAnalysisContext context)
+    {
+        var declarator = (IVariableDeclaratorOperation)context.Operation;
+        var local = declarator.Symbol;
+        if (declarator.GetVariableInitializer()?.Value is not { } value || !IsMaybeOrTaskOfMaybe(local.Type) || !MayHoldUnmarkedError(value, value)) {
+            return;
+        }
+        var isRead = Root(declarator).DescendantsAndSelf().OfType<ILocalReferenceOperation>().Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local));
+        if (!isRead) {
+            context.ReportDiagnostic(Diagnostic.Create(Rule, declarator.Syntax.GetLocation(), $"var {local.Name}"));
+        }
+    }
+
+    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe, is returned.</summary>
+    static bool MaybeIsReturned(IOperation maybe)
+    {
+        var current = maybe;
+        while (true) {
+            switch (current.Parent) {
+                case IReturnOperation:
+                    return true;
+                case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, }:
+                    return LocalIsReturnedAsIs(maybe, local);
+                case IConversionOperation or IParenthesizedOperation or IAwaitOperation:
+                    current = current.Parent;
+                    break;
+                case IArgumentOperation { Parent: IInvocationOperation invocation, } argument when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type):
+                    current = invocation;
+                    break;
+                case IInvocationOperation invocation when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type):
+                    current = invocation;
+                    break;
+                default:
+                    return false;
+            }
         }
     }
 
@@ -177,13 +236,19 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         => invocation is { Instance: null, TargetMethod.IsExtensionMethod: true, Arguments.Length: > 0, } && invocation.Arguments[0] == argument;
 
     /// <summary>
-    /// An error that is inspected instead of handled by a lambda counts as dealt with when the rest of the function marks the transaction, throws, or
-    /// returns an error itself. That is deliberately lenient: it doesn't check that this happens on the path of this specific error.
+    /// An error that is inspected instead of handled by a lambda counts as dealt with when, after it, the statement that inspects it, or a statement
+    /// that uses a local the inspection fills, marks the transaction, throws, or returns an error itself.
     /// </summary>
     static bool ErrorIsDealtWithAfter(IInvocationOperation invocation)
     {
-        var function = EnclosingFunction(invocation);
-        return function.DescendantsAndSelf()
+        var root = Root(invocation);
+        var localsFilled = LocalsFilledBy(invocation).ToImmutableHashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var statementsUsingThem = root.DescendantsAndSelf()
+            .OfType<ILocalReferenceOperation>()
+            .Where(reference => localsFilled.Contains(reference.Local))
+            .Select(Statement);
+        return statementsUsingThem.Prepend(Statement(invocation))
+            .SelectMany(statement => statement.DescendantsAndSelf())
             .Where(o => o.Syntax.SpanStart > invocation.Syntax.SpanStart)
             .Any(
                 o => o is IThrowOperation
@@ -191,6 +256,33 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     && (later.TargetMethod.Name == markTransactionAsFailed
                         || later.TargetMethod is { Name: "Error", ContainingType.Name: "Maybe", })
             );
+    }
+
+    static IEnumerable<ILocalSymbol> LocalsFilledBy(IInvocationOperation invocation)
+    {
+        var outArguments = invocation.Arguments
+            .Select(argument => (argument.Value as IDeclarationExpressionOperation)?.Expression ?? argument.Value)
+            .OfType<ILocalReferenceOperation>()
+            .Select(reference => reference.Local);
+        IOperation current = invocation;
+        while (current.Parent is IConversionOperation or IParenthesizedOperation) {
+            current = current.Parent;
+        }
+        var assigned = current.Parent switch {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, } => local,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var local, }, } => local,
+            _ => null,
+        };
+        return assigned == null ? outArguments : outArguments.Append(assigned);
+    }
+
+    static IOperation Statement(IOperation operation)
+    {
+        var current = operation;
+        while (current.Parent is { } parent and not IBlockOperation) {
+            current = parent;
+        }
+        return current;
     }
 
     /// <summary>
@@ -227,8 +319,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     {
         for (var current = error; current.Parent is { } parent; current = parent) {
             switch (parent) {
-                case IReturnOperation:
-                    return true;
+                case IReturnOperation returnOperation:
+                    return !ReturnsToTransactionRunner(returnOperation);
                 case IIsPatternOperation { Pattern: var pattern, }:
                     return pattern.DescendantsAndSelf()
                         .Select(o => (o as IRecursivePatternOperation)?.DeclaredSymbol ?? (o as IDeclarationPatternOperation)?.DeclaredSymbol)
@@ -295,12 +387,24 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     }
 
     static bool IsAlwaysRolledBack(IAnonymousFunctionOperation function)
+        => InvocationRunning(function) is { TargetMethod.Name: "RunExperimentInRollbackedTransaction" or "RunExperimentInRollbackedTransactionAsync", };
+
+    /// <summary>
+    /// A function given to a transaction runner returns to code that commits, so an error it returns as a nullable or a collection rolls nothing back.
+    /// </summary>
+    static bool ReturnsToTransactionRunner(IReturnOperation returnOperation)
+        => EnclosingFunction(returnOperation) is IAnonymousFunctionOperation function
+            && InvocationRunning(function) is { TargetMethod.Name: var name, }
+            && name.Contains("Transaction")
+            && !IsAlwaysRolledBack(function);
+
+    static IInvocationOperation? InvocationRunning(IAnonymousFunctionOperation function)
     {
         IOperation? current = function;
         while (current is IAnonymousFunctionOperation or IDelegateCreationOperation or IConversionOperation or IArgumentOperation) {
             current = current.Parent;
         }
-        return current is IInvocationOperation { TargetMethod.Name: "RunExperimentInRollbackedTransaction" or "RunExperimentInRollbackedTransactionAsync", };
+        return current as IInvocationOperation;
     }
 
     static IOperation? Receiver(IInvocationOperation invocation)
