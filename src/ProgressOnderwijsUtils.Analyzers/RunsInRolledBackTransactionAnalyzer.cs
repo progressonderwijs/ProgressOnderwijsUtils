@@ -21,7 +21,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
         "RunsInRolledBackTransaction must match what the method does",
         "'{0}' {1}",
         "Functional",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true
     );
 

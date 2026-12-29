@@ -53,7 +53,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
             }
             """;
         var diagnostics = await DiagnosticHelper.GetDiagnostics(new UnmarkedTransactionErrorAnalyzer(), source);
-        var compileErrors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()).ToArray();
+        var compileErrors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error && !d.Id.StartsWith("POU", StringComparison.Ordinal)).Select(d => d.ToString()).ToArray();
         Assert.Empty(compileErrors);
         return diagnostics.Select(d => d.Id).Where(id => id.StartsWith("POU", StringComparison.Ordinal)).ToArray();
     }

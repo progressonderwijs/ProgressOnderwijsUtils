@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ExpressionToCodeLib;
@@ -41,7 +42,7 @@ public sealed class RunsInRolledBackTransactionAnalyzerTest
             }
             """;
         var diagnostics = await DiagnosticHelper.GetDiagnostics(new RunsInRolledBackTransactionAnalyzer(), source);
-        var compileErrors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()).ToArray();
+        var compileErrors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error && !d.Id.StartsWith("POU", StringComparison.Ordinal)).Select(d => d.ToString()).ToArray();
         Assert.Empty(compileErrors);
         return diagnostics.Count(d => d.Id == RunsInRolledBackTransactionAnalyzer.Rule.Id);
     }

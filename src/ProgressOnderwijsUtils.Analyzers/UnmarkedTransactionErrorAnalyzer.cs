@@ -24,7 +24,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         "Transaction must be marked as failed",
         "'{0}' consumes the error of a Maybe that may have written in a transaction, without marking that transaction as failed",
         "Functional",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true
     );
 
@@ -35,7 +35,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         "CommitDespiteError has no effect on a returned Maybe",
         "'CommitDespiteError' has no effect on a Maybe that is returned: whatever runs the transaction still rolls back on its error, so consume the error here",
         "Functional",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true
     );
 
