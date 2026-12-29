@@ -21,6 +21,15 @@ public sealed class Maybe_Error<TError>(TError error)
 }
 
 /// <summary>
+/// Lets code that is generic over its result type ask whether that result is a Maybe in the Error state, without knowing its type arguments.
+/// Asking through this interface boxes the Maybe, so use it only where the type arguments are unknown.
+/// </summary>
+public interface IMaybe
+{
+    bool IsError();
+}
+
+/// <summary>
 /// A value or an error message describing why no value is present.
 /// 
 /// "Maybe" can be used to pass around possibly missing or erroneous values that aren't exceptional (e.g. that should not cause a crash).
@@ -28,7 +37,7 @@ public sealed class Maybe_Error<TError>(TError error)
 /// 
 /// "Maybe" is immutable and hence thread safe (assuming the wrapped value is thread safe).
 /// </summary>
-public readonly struct Maybe<TOk, TError>
+public readonly struct Maybe<TOk, TError> : IMaybe
 {
     readonly object okOrError;
 
