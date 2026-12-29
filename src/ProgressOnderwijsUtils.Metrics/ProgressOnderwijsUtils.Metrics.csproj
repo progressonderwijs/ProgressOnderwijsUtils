@@ -14,7 +14,7 @@
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
-        <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.21.0" />
+        <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.22.0" />
         <ProjectReference Include="..\ProgressOnderwijsUtils\ProgressOnderwijsUtils.csproj" />
     </ItemGroup>
 </Project>

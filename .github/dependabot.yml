@@ -5,6 +5,10 @@ updates:
   schedule:
     interval: daily
   open-pull-requests-limit: 10
+  ignore:
+  # The analyzers may not reference a newer Roslyn than the compiler that loads them (CS9057): bump these together with the SDK.
+  - dependency-name: Microsoft.CodeAnalysis.CSharp
+  - dependency-name: Microsoft.CodeAnalysis.Workspaces.Common
 - package-ecosystem: github-actions
   directory: "/"
   schedule:
