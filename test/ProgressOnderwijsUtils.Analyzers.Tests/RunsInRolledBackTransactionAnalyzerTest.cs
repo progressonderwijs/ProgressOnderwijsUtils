@@ -53,6 +53,7 @@ public sealed class RunsInRolledBackTransactionAnalyzerTest
     [InlineData("[RunsInRolledBackTransaction] static void Test(Action<PDbTransactionWriter> test) => RolledBack(test.ToIntReturningFunc());")]
     [InlineData("[RunsInRolledBackTransaction] static int[] Test(Func<int, bool> predicate, Func<PDbTransactionWriter, int> test) => new[] { 1, 2, }.Where(predicate).Select(_ => RolledBack(test)).ToArray();")]
     [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) { using var trans = StartTransaction(); return test(trans); }")]
+    [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> first, Func<PDbTransactionWriter, T> second) { RolledBack(first); return RolledBack(second); }")]
     public async Task A_method_that_rightly_carries_the_mark_is_accepted(string code)
     {
         var count = await CountDiagnostics(code);
@@ -64,6 +65,10 @@ public sealed class RunsInRolledBackTransactionAnalyzerTest
     [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) { var trans = StartTransaction(); var result = test(trans); trans.CommitAndDispose(); return result; }")]
     [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) { RolledBack(test); return Committed(test); }")]
     [InlineData("[RunsInRolledBackTransaction] static int Test() => 1;")]
+    [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> first, Func<PDbTransactionWriter, T> second) { RolledBack(first); return Committed(second); }")]
+    [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) => RolledBack(_ => Committed(test));")]
+    [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) { using var unused = StartTransaction(); return Committed(test); }")]
+    [InlineData("[RunsInRolledBackTransaction] static T Test<T>(Func<PDbTransactionWriter, T> test) { using var unused = StartTransaction(); return test(new PDbTransactionWriter()); }")]
     public async Task A_method_that_wrongly_carries_the_mark_is_reported(string code)
     {
         var count = await CountDiagnostics(code);
@@ -81,6 +86,8 @@ public sealed class RunsInRolledBackTransactionAnalyzerTest
     [InlineData("static T Test<T>(Func<PDbTransactionWriter, T> test) => Committed(test);")]
     [InlineData("static T Test<T>(Func<PDbTransactionWriter, T> test) { RolledBack(test); return Committed(test); }")]
     [InlineData("static int Test() => RolledBack(conn => 1);")]
+    [InlineData("static T Test<T>(Func<PDbTransactionWriter, T> first, Func<PDbTransactionWriter, T> second) { RolledBack(first); return Committed(second); }")]
+    [InlineData("static T Test<T>(Func<PDbTransactionWriter, T> test) => RolledBack(_ => Committed(test));")]
     [InlineData("static int Test(Func<string, int> check) => RolledBack(conn => check(\"session\"));")]
     public async Task A_method_that_doesnt_only_run_its_function_in_a_rolled_back_transaction_needs_no_mark(string code)
     {

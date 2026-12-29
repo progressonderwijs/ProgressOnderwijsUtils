@@ -9,7 +9,8 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// <summary>
 /// A method marked [RunsInRolledBackTransaction] tells the UnmarkedTransactionErrorAnalyzer that the function given to it is never committed.
 /// Analyzers can't see method bodies across assemblies, so the mark carries that knowledge along; this analyzer checks it where the method is defined.
-/// A method is rightly marked when it hands its function that takes a PDbTransactionWriter only to marked methods, or when it starts the transaction itself and never commits it.
+/// A method is rightly marked when it runs every function it takes that takes a PDbTransactionWriter in a rolled back transaction: by handing it only to marked methods,
+/// or by calling it with a transaction it starts itself and never commits.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
@@ -45,19 +46,22 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
             return;
         }
         var operations = context.OperationBlocks.SelectMany(block => block.DescendantsAndSelf()).ToArray();
-        var handsOnItsFunction = method.Parameters.Any(parameter => TakesATransaction(parameter.Type) && IsOnlyHandedToMarkedMethods(parameter, operations));
+        var functions = method.Parameters.Where(parameter => TakesATransaction(parameter.Type)).ToArray();
         if (IsMarked(method)) {
-            if (!handsOnItsFunction && !StartsATransactionItNeverCommits(operations)) {
+            var isRightlyMarked = functions.Any()
+                ? functions.All(function => IsOnlyHandedToMarkedMethods(function, operations) || IsOnlyRunInATransactionItNeverCommits(function, operations))
+                : StartsATransactionItNeverCommits(operations).Any();
+            if (!isRightlyMarked) {
                 context.ReportDiagnostic(
                     Diagnostic.Create(
                         Rule,
                         location,
                         method.Name,
-                        "is marked [RunsInRolledBackTransaction], but neither hands its function only to methods marked so, nor starts a transaction it never commits"
+                        "is marked [RunsInRolledBackTransaction], but doesn't run every function it takes in a rolled back transaction: hand each only to methods marked so, or run it in a transaction you start and never commit"
                     )
                 );
             }
-        } else if (handsOnItsFunction) {
+        } else if (functions.Any() && functions.All(function => IsOnlyHandedToMarkedMethods(function, operations))) {
             context.ReportDiagnostic(Diagnostic.Create(Rule, location, method.Name, "hands its function only to methods that run it in a rolled back transaction: mark it [RunsInRolledBackTransaction]"));
         }
     }
@@ -65,25 +69,50 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
     static bool TakesATransaction(ITypeSymbol type)
         => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke, } && invoke.Parameters.Any(parameter => parameter.Type.Name == "PDbTransactionWriter");
 
-    static bool IsOnlyHandedToMarkedMethods(IParameterSymbol parameter, IOperation[] operations)
-    {
-        var references = operations.OfType<IParameterReferenceOperation>().Where(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter)).ToArray();
-        return references.Any() && references.All(IsWithinArgumentOfMarkedMethod);
-    }
+    static IParameterReferenceOperation[] References(IParameterSymbol parameter, IOperation[] operations)
+        => operations.OfType<IParameterReferenceOperation>().Where(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter)).ToArray();
 
-    static bool IsWithinArgumentOfMarkedMethod(IOperation operation)
+    static bool IsOnlyHandedToMarkedMethods(IParameterSymbol function, IOperation[] operations)
+        => References(function, operations) is { Length: > 0, } references && references.All(IsHandedToMarkedMethod);
+
+    /// <summary>
+    /// The nearest method that receives the function to run it in a transaction decides: a marked method further out doesn't help when one nearer commits.
+    /// A method that returns a delegate only wraps the function, so the search goes on past it.
+    /// </summary>
+    static bool IsHandedToMarkedMethod(IOperation reference)
     {
-        for (var current = operation.Parent; current != null; current = current.Parent) {
-            if (current is IArgumentOperation { Parent: IInvocationOperation invocation, } && IsMarked(invocation.TargetMethod)) {
-                return true;
+        for (var current = reference; current.Parent is { } parent; current = parent) {
+            if (parent is IArgumentOperation { Parent: IInvocationOperation invocation, Parameter.Type: var parameterType, }) {
+                if (IsMarked(invocation.TargetMethod)) {
+                    return true;
+                }
+                if (TakesATransaction(parameterType) && invocation.Type is not INamedTypeSymbol { TypeKind: TypeKind.Delegate, }) {
+                    return false;
+                }
             }
         }
         return false;
     }
 
-    static bool StartsATransactionItNeverCommits(IOperation[] operations)
+    static bool IsOnlyRunInATransactionItNeverCommits(IParameterSymbol function, IOperation[] operations)
     {
-        var invoked = operations.OfType<IInvocationOperation>().Select(invocation => invocation.TargetMethod.Name).ToArray();
-        return invoked.Contains("StartTransaction") && !invoked.Contains("CommitAndDispose");
+        var started = StartsATransactionItNeverCommits(operations).ToImmutableHashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        return References(function, operations) is { Length: > 0, } references
+            && references.All(
+                reference => reference.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } invocation
+                    && invocation.Instance == reference
+                    && invocation.Arguments.Any(argument => WithoutConversions(argument.Value) is ILocalReferenceOperation { Local: var local, } && started.Contains(local))
+            );
     }
+
+    static ILocalSymbol[] StartsATransactionItNeverCommits(IOperation[] operations)
+        => operations.OfType<IInvocationOperation>().Any(invocation => invocation.TargetMethod.Name == "CommitAndDispose")
+            ? []
+            : operations.OfType<IVariableDeclaratorOperation>()
+                .Where(declarator => WithoutConversions(declarator.GetVariableInitializer()?.Value) is IInvocationOperation { TargetMethod.Name: "StartTransaction", })
+                .Select(declarator => declarator.Symbol)
+                .ToArray();
+
+    static IOperation? WithoutConversions(IOperation? operation)
+        => operation is IConversionOperation { Operand: var operand, } ? WithoutConversions(operand) : operation;
 }

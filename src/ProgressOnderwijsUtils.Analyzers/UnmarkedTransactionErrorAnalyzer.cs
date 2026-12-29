@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -13,6 +14,8 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// transaction would then be committed. Returning the Maybe is fine: the caller, and finally whatever runs the transaction, is then responsible.
 /// Returning just the error, as a nullable or in a collection, is fine too, except to whatever runs the transaction, which then commits.
 /// CommitDespiteError only settles an error that is consumed where it is called: a Maybe returned after it still rolls the transaction back.
+/// Known limits, as the analyzer follows the code without data or control flow analysis: a local is only followed from its initializer, not from a later
+/// assignment, nor into a copy in another local; and a throw or mark after an inspection such as IsOk counts, even when it runs only for an ok result.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
@@ -307,11 +310,12 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     static bool ErrorIsReturned(IInvocationOperation consumer)
         => consumer.TargetMethod.Name switch {
             "ErrorOrNull" or "ErrorOrNullable" or "AssertError" => IsReturnedAsIs(consumer),
-            "Extract" => ErrorType(consumer) is { } errorType && IsCollectionOf(consumer.Type, errorType) && IsReturnedAsIs(consumer),
+            "Extract" => ErrorType(consumer) is { } errorType && IsCollectionOf(consumer.Type, errorType) && ErrorHandlers(consumer).All(UsesItsError) && IsReturnedAsIs(consumer),
             "TryGet" or "IsError" or "Deconstruct" => consumer.Arguments
+                .Where(argument => argument.Parameter?.Name == "errorValueIfError")
                 .Select(argument => (argument.Value as IDeclarationExpressionOperation)?.Expression ?? argument.Value)
                 .OfType<ILocalReferenceOperation>()
-                .Any(o => SymbolEqualityComparer.Default.Equals(o.Local.Type.WithNullableAnnotation(NullableAnnotation.None), ErrorType(consumer)?.WithNullableAnnotation(NullableAnnotation.None)) && LocalIsReturnedAsIs(o, o.Local)),
+                .Any(o => LocalIsReturnedAsIs(o, o.Local)),
             _ => false,
         };
 
@@ -356,17 +360,46 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     }
 
     static bool HandlerSettlesTransaction(IInvocationOperation invocation)
+        => ErrorHandlers(invocation).Any(AlwaysSettles);
+
+    /// <summary>Only the handler that receives the error can settle it: a handler of the ok value never runs on an error.</summary>
+    static IEnumerable<IOperation> ErrorHandlers(IInvocationOperation invocation)
         => invocation.Arguments
-            .SelectMany(argument => argument.Value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>().Take(1))
-            .Any(
-                handler => handler.Body.Descendants().OfType<IInvocationOperation>().Any(o => o.TargetMethod.Name == markTransactionAsFailed)
-                    || handler.Body.Operations.Any(statement => Unwrap(statement) is { } unconditional && Throws(unconditional))
-            );
+            .Where(argument => argument.Parameter?.Name == "ifError" || invocation.TargetMethod.Name.StartsWith("WhenError", StringComparison.Ordinal) && !IsReceiverArgument(invocation, argument))
+            .Select(argument => WithoutConversions(argument.Value));
+
+    /// <summary>A handler settles the error when, on every path through it, it marks the transaction or throws: so only a statement at its top level counts.</summary>
+    static bool AlwaysSettles(IOperation handler)
+        => handler switch {
+            IAnonymousFunctionOperation function => function.Body.Operations.Any(
+                statement => Unwrap(statement) is { } unconditional && (Throws(unconditional) || unconditional is IInvocationOperation { TargetMethod.Name: markTransactionAsFailed, })
+            ),
+            IMethodReferenceOperation { Method: var method, } => DoesNotReturn(method),
+            _ => false,
+        };
+
+    static bool UsesItsError(IOperation handler)
+        => handler switch {
+            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => function.Body.Descendants()
+                .OfType<IParameterReferenceOperation>()
+                .Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default)),
+            _ => true,
+        };
+
+    static IOperation WithoutConversions(IOperation operation)
+        => operation switch {
+            IConversionOperation { Operand: var operand, } => WithoutConversions(operand),
+            IDelegateCreationOperation { Target: var target, } => WithoutConversions(target),
+            _ => operation,
+        };
 
     /// <summary>A call to a method marked [DoesNotReturn] always throws, just like a throw itself.</summary>
     static bool Throws(IOperation operation)
         => operation is IThrowOperation
-            || operation is IInvocationOperation { TargetMethod: var method, } && method.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "DoesNotReturnAttribute");
+            || operation is IInvocationOperation { TargetMethod: var method, } && DoesNotReturn(method);
+
+    static bool DoesNotReturn(IMethodSymbol method)
+        => method.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "DoesNotReturnAttribute");
 
     static IOperation? Unwrap(IOperation? operation)
         => operation switch {
@@ -411,11 +444,14 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// A function given to a transaction runner returns to code that commits, so an error it returns as a nullable or a collection rolls nothing back.
+    /// A runner is recognised by what it does, not by its name: it gives the function a transaction, without having been given one itself.
     /// </summary>
     static bool ReturnsToTransactionRunner(IReturnOperation returnOperation)
         => EnclosingFunction(returnOperation) is IAnonymousFunctionOperation function
-            && InvocationRunning(function) is { TargetMethod.Name: var name, }
-            && name.Contains("Transaction")
+            && function.Symbol.Parameters.Any(parameter => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(parameter.Type))
+            && InvocationRunning(function) is { } runner
+            && !SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(runner.Instance?.Type)
+            && !runner.Arguments.Any(argument => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(WithoutConversions(argument.Value).Type))
             && !IsAlwaysRolledBack(function);
 
     static IInvocationOperation? InvocationRunning(IAnonymousFunctionOperation function)
