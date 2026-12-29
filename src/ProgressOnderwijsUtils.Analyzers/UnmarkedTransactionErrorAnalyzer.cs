@@ -48,7 +48,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     );
 
     static readonly ImmutableHashSet<string> consumersToInspectResultOf = ImmutableHashSet.Create(
-        "IsOk", "IsError", "TryGet", "Deconstruct", "ErrorOrNull", "ErrorOrNullable", "ValueOrNull", "ValueOrNullable", "Contains", "ContainsError"
+        "IsOk", "IsError", "TryGet", "Deconstruct", "AssertError", "ErrorOrNull", "ErrorOrNullable", "ValueOrNull", "ValueOrNullable", "Contains", "ContainsError"
     );
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
@@ -78,7 +78,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             || hasErrorHandler && HandlerSettlesTransaction(invocation)
             || !MayHoldUnmarkedError(receiver, receiver)
             || ErrorIsReturned(invocation)
-            || !hasErrorHandler && ErrorIsDealtWithAfter(invocation)) {
+            || !hasErrorHandler && ErrorIsDealtWithAfter(invocation)
+            || name == "AssertError" && ErrorWasInspectedBefore(invocation, receiver)) {
             return;
         }
         context.ReportDiagnostic(Diagnostic.Create(Rule, NameLocation(invocation), name));
@@ -276,6 +277,18 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         return assigned == null ? outArguments : outArguments.Append(assigned);
     }
 
+    /// <summary>
+    /// An AssertError typically follows a check such as IsError on the same local: that check already decides whether the error is dealt with, and carries any report.
+    /// </summary>
+    static bool ErrorWasInspectedBefore(IInvocationOperation assertError, IOperation receiver)
+        => receiver is ILocalReferenceOperation { Local: var local, }
+            && Root(assertError).DescendantsAndSelf().OfType<IInvocationOperation>().Any(
+                earlier => earlier.Syntax.SpanStart < assertError.Syntax.SpanStart
+                    && consumersToInspectResultOf.Contains(earlier.TargetMethod.Name)
+                    && Receiver(earlier) is ILocalReferenceOperation earlierReceiver
+                    && SymbolEqualityComparer.Default.Equals(earlierReceiver.Local, local)
+            );
+
     static IOperation Statement(IOperation operation)
     {
         var current = operation;
@@ -387,7 +400,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     }
 
     static bool IsAlwaysRolledBack(IAnonymousFunctionOperation function)
-        => InvocationRunning(function) is { TargetMethod.Name: "RunExperimentInRollbackedTransaction" or "RunExperimentInRollbackedTransactionAsync", };
+        => InvocationRunning(function)?.TargetMethod is { } method && RunsInRolledBackTransactionAnalyzer.IsMarked(method);
 
     /// <summary>
     /// A function given to a transaction runner returns to code that commits, so an error it returns as a nullable or a collection rolls nothing back.

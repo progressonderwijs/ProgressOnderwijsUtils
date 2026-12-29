@@ -22,6 +22,9 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
 
             namespace Progress.Business
             {
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class RunsInRolledBackTransactionAttribute : Attribute { }
+
                 public class PDbReader { }
 
                 public class PDbTransactionWriter
@@ -32,11 +35,13 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
 
                 static class C
                 {
+                    static T Session<T>(Func<PDbTransactionWriter, T> func) => func(new PDbTransactionWriter());
+                    [RunsInRolledBackTransaction] static T RolledBackSession<T>(Func<PDbTransactionWriter, T> func) => func(new PDbTransactionWriter());
                     static Maybe<int, string> Write(PDbTransactionWriter conn) => Maybe.Ok(1);
                     static Task<Maybe<int, string>> WriteAsync(PDbTransactionWriter conn) => Task.FromResult(Write(conn));
                     static Maybe<int, string> Read(PDbReader conn) => Maybe.Ok(1);
                     static T ExecuteInTransaction<T>(Func<PDbTransactionWriter, T> func) => func(new PDbTransactionWriter());
-                    static T RunExperimentInRollbackedTransaction<T>(Func<PDbTransactionWriter, T> func) => func(new PDbTransactionWriter());
+                    [RunsInRolledBackTransaction] static T RunExperimentInRollbackedTransaction<T>(Func<PDbTransactionWriter, T> func) => func(new PDbTransactionWriter());
                     static Maybe<TOk, TErr> MarkTransactionAsFailedWhenError<TOk, TErr>(this Maybe<TOk, TErr> maybe, PDbTransactionWriter conn) => maybe;
                     static Maybe<TOk, TErr> CommitDespiteError<TOk, TErr>(this Maybe<TOk, TErr> maybe, PDbTransactionWriter conn, string reason) => maybe;
                     static void Log(string message) { }
@@ -58,8 +63,11 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static void Test(PDbTransactionWriter conn) => Write(conn).IfOk(_ => { });")]
     [InlineData("static string Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => \"\", e => e);")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).WhenErrorTry(e => Maybe.Ok(1).AsMaybeWithoutError<string>());")]
+    [InlineData("static int Test() => Session(conn => Write(conn).Extract(o => o, e => 0));")]
     [InlineData("static void Test(PDbTransactionWriter conn) { _ = Write(conn); }")]
     [InlineData("static bool Test(PDbTransactionWriter conn) => Write(conn).IsOk();")]
+    [InlineData("static void Test(PDbTransactionWriter conn) => Log(Write(conn).AssertError());")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var r = Write(conn); if (r.IsError()) { Log(r.AssertError()); } }")]
     [InlineData("static void Test(PDbTransactionWriter conn) { var result = Write(conn); result.IfError(e => Log(e)); }")]
     [InlineData("static async Task Test(PDbTransactionWriter conn) { (await WriteAsync(conn)).IfError(e => Log(e)); }")]
     [InlineData("static Task Test(PDbTransactionWriter conn) => WriteAsync(conn).IfError(e => Log(e));")]
@@ -98,6 +106,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { var r = Write(conn); r.IfOk(_ => { }); return r; }")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { if (!Write(conn).TryGet(out var ok, out var e)) { return Maybe.Error(e); } return Maybe.Ok(ok); }")]
     [InlineData("static int Test(PDbTransactionWriter conn) => Write(conn).AssertOk();")]
+    [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { var r = Write(conn); if (r.IsError()) { return Maybe.Error(r.AssertError()); } return r; }")]
     [InlineData("static int Test(PDbTransactionWriter conn) => Write(conn).Extract(o => o, e => throw new Exception(e));")]
     public async Task Returning_or_throwing_the_error_is_accepted(string code)
     {
@@ -133,6 +142,8 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static void Test() => ExecuteInTransaction(conn => Write(conn)).IfError(e => Log(e));")]
     [InlineData("static void Test() { _ = ExecuteInTransaction(conn => Write(conn)); }")]
     [InlineData("static int Test() => RunExperimentInRollbackedTransaction(conn => Write(conn).Extract(o => o, e => 0));")]
+    [InlineData("static int Test() => RolledBackSession(conn => Write(conn).Extract(o => o, e => 0));")]
+    [InlineData("static int Test() => RolledBackSession(conn => Write(conn).AssertError().Length);")]
     public async Task Errors_without_a_write_in_the_current_transaction_are_accepted(string code)
     {
         var count = await CountErrors(code);
