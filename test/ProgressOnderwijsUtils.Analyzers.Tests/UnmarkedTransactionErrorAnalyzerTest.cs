@@ -78,6 +78,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static void Test(PDbTransactionWriter conn) => Write(conn).IfOk(_ => conn.MarkTransactionAsFailed());")]
     [InlineData("static void Test(PDbTransactionWriter conn, bool other) => Write(conn).IfError(e => { if (other) { conn.MarkTransactionAsFailed(); } Log(e); });")]
     [InlineData("static void Test(PDbTransactionWriter conn) => Write(conn).IfError(e => { Action later = () => conn.MarkTransactionAsFailed(); Log(e); });")]
+    [InlineData("static void Test(PDbTransactionWriter conn, bool ignore) => Write(conn).IfError(e => { if (ignore) { return; } conn.MarkTransactionAsFailed(); });")]
     public async Task Consuming_the_error_of_a_write_is_reported(string code)
     {
         var count = await CountErrors(code);
@@ -105,6 +106,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static void Test(PDbTransactionWriter conn) { if (Write(conn).IsError(out var e)) { conn.MarkTransactionAsFailed(); Log(e); } }")]
     [InlineData("static void Test(PDbTransactionWriter conn) => Read(conn).WhenOkTry(_ => Write(conn).MarkTransactionAsFailedWhenError(conn)).IfError(e => Log(e));")]
     [InlineData("static void Test(PDbTransactionWriter conn) => WriteUnit(conn).IfError(conn.MarkTransactionAsFailed);")]
+    [InlineData("static void Test(PDbTransactionWriter conn, bool other) => Write(conn).IfError(e => { conn.MarkTransactionAsFailed(); if (other) { return; } Log(e); });")]
     public async Task Marking_or_deliberately_committing_is_accepted(string code)
     {
         var count = await CountErrors(code);
@@ -134,6 +136,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static IEnumerable<string> Test(PDbTransactionWriter conn) { if (Write(conn).ErrorOrNull() is { } error) { yield return error; } }")]
     [InlineData("static IEnumerable<string> Test(PDbTransactionWriter conn) { var r = Write(conn); if (r.IsError()) { yield return r.AssertError(); } }")]
     [InlineData("static string[] Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => new string[0], e => new[] { e, });")]
+    [InlineData("static string[] Test(PDbTransactionWriter conn, bool many) => Write(conn).Extract(_ => new string[0], e => many ? new[] { e, e, } : new[] { e, });")]
     [InlineData("static string Test(PDbTransactionWriter conn) => WithWriter(conn, c => Write(c).ErrorOrNull());")]
     public async Task Returning_the_error_itself_is_accepted(string code)
     {
@@ -147,6 +150,8 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static int Test(PDbTransactionWriter conn) { if (Write(conn).IsError(out var error)) { return error.Length; } return 0; }")]
     [InlineData("static string[] Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => new string[0], e => new string[0]);")]
     [InlineData("static string[] Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => new string[0], e => { Log(e); return new string[0]; });")]
+    [InlineData("static string[] Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => new string[0], e => e == \"ignored\" ? new string[0] : new[] { e, });")]
+    [InlineData("static string[] Test(PDbTransactionWriter conn) => Write(conn).Extract(_ => new string[0], e => e switch { \"ignored\" => new string[0], _ => new[] { e, }, });")]
     [InlineData("static string Test(PDbTransactionWriter conn) => Write(conn).WhenOk(_ => \"value\").TryGet(out var ok, out var error) ? ok : \"\";")]
     public async Task Turning_the_error_into_something_else_is_reported(string code)
     {

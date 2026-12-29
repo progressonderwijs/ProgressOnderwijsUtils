@@ -112,7 +112,8 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
     static bool IsCalledWithOneOf(IOperation reference, ImmutableHashSet<ILocalSymbol> started)
         => reference.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } invocation
             && invocation.Instance == reference
-            && invocation.Arguments.Any(argument => WithoutConversions(argument.Value) is ILocalReferenceOperation { Local: var local, } && started.Contains(local));
+            && invocation.Arguments.Select(argument => WithoutConversions(argument.Value)).Where(value => value?.Type?.Name == "PDbTransactionWriter").ToArray() is { Length: > 0, } writers
+            && writers.All(writer => writer is ILocalReferenceOperation { Local: var local, } && started.Contains(local));
 
     static ILocalSymbol[] StartsATransactionItNeverCommits(IOperation[] operations)
         => operations.OfType<IInvocationOperation>().Any(invocation => invocation.TargetMethod.Name == "CommitAndDispose")

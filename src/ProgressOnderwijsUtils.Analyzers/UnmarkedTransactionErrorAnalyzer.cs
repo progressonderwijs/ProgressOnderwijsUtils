@@ -395,20 +395,31 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     /// <summary>A handler settles the error when, on every path through it, it marks the transaction or throws: so only a statement at its top level counts.</summary>
     static bool AlwaysSettles(IOperation handler)
         => handler switch {
-            IAnonymousFunctionOperation function => function.Body.Operations.Any(
-                statement => Unwrap(statement) is { } unconditional && (Throws(unconditional) || unconditional is IInvocationOperation { TargetMethod.Name: markTransactionAsFailed, })
-            ),
+            IAnonymousFunctionOperation function => function.Body.Operations
+                .TakeWhile(statement => statement is IReturnOperation || !ReturnsEarlier(statement, function))
+                .Any(statement => Unwrap(statement) is { } unconditional && (Throws(unconditional) || unconditional is IInvocationOperation { TargetMethod.Name: markTransactionAsFailed, })),
             IMethodReferenceOperation { Method: var method, } => DoesNotReturn(method) || method.Name == markTransactionAsFailed,
             _ => false,
         };
 
+    /// <summary>A statement that may return from the handler, such as an if with a return in it, keeps the statements after it from running on every path.</summary>
+    static bool ReturnsEarlier(IOperation statement, IAnonymousFunctionOperation function)
+        => statement.DescendantsAndSelf().OfType<IReturnOperation>().Any(returnOperation => EnclosingFunction(returnOperation) == function);
+
     /// <summary>Whether what the handler returns carries the error along: an error that is only logged, say, is not passed on.</summary>
     static bool ReturnsItsError(IOperation handler)
         => handler switch {
-            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => ReturnedValues(function).All(
-                value => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default))
-            ),
+            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => ReturnedValues(function).All(value => CarriesOneOf(value, parameters)),
             _ => true,
+        };
+
+    /// <summary>Every branch of what is returned must carry the error: an error used only to choose a branch, is not passed on.</summary>
+    static bool CarriesOneOf(IOperation value, ImmutableArray<IParameterSymbol> parameters)
+        => value switch {
+            IConversionOperation { Operand: var operand, } => CarriesOneOf(operand, parameters),
+            IConditionalOperation { WhenFalse: { } whenFalse, } conditional => CarriesOneOf(conditional.WhenTrue, parameters) && CarriesOneOf(whenFalse, parameters),
+            ISwitchExpressionOperation { Arms: var arms, } => arms.All(arm => CarriesOneOf(arm.Value, parameters)),
+            _ => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default)),
         };
 
     static IOperation WithoutConversions(IOperation operation)
