@@ -123,7 +123,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 case IReturnOperation:
                     return true;
                 case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, }:
-                    return LocalIsReturnedAsIs(maybe, local);
+                    return Root(maybe).DescendantsAndSelf().OfType<ILocalReferenceOperation>()
+                        .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local) && MaybeIsReturned(reference));
                 case IConversionOperation or IParenthesizedOperation or IAwaitOperation:
                     current = current.Parent;
                     break;
@@ -173,7 +174,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                         || invocation.TargetMethod.Name is "WhenError" or "WhenErrorAsync" or "WhenErrorTry" or "WhenErrorTryAsync" && HandlerSettlesTransaction(invocation)) {
                         return false;
                     }
-                    if (invocation.Arguments.Any(argument => argument.Value != receiver && PassesOuterWriter(argument, chain))) {
+                    if (invocation.Arguments.Any(argument => argument.Value != receiver && StepMayAddUnmarkedError(argument, chain))) {
                         return true;
                     }
                     current = receiver;
@@ -183,6 +184,29 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             }
         }
     }
+
+    /// <summary>
+    /// A function given to a step adds to the chain only the Maybe it returns: when every write in it is part of what it returns, that Maybe decides,
+    /// so a write that the function marks itself adds no unmarked error.
+    /// </summary>
+    static bool StepMayAddUnmarkedError(IArgumentOperation argument, IOperation chain)
+    {
+        if (WithoutConversions(argument.Value) is not IAnonymousFunctionOperation function) {
+            return PassesOuterWriter(argument, chain);
+        }
+        var returned = ReturnedValues(function);
+        return function.Body.Descendants().OfType<IArgumentOperation>()
+                .Any(write => PassesOuterWriter(write, chain) && !returned.Any(value => value.DescendantsAndSelf().Contains(write)))
+            || returned.Any(value => MayHoldUnmarkedError(value, chain));
+    }
+
+    static IOperation[] ReturnedValues(IAnonymousFunctionOperation function)
+        => function.Body.Descendants()
+            .OfType<IReturnOperation>()
+            .Where(returnOperation => EnclosingFunction(returnOperation) == function)
+            .Select(returnOperation => returnOperation.ReturnedValue)
+            .OfType<IOperation>()
+            .ToArray();
 
     static bool LocalMayHoldUnmarkedError(ILocalReferenceOperation localReference)
     {
@@ -310,7 +334,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     static bool ErrorIsReturned(IInvocationOperation consumer)
         => consumer.TargetMethod.Name switch {
             "ErrorOrNull" or "ErrorOrNullable" or "AssertError" => IsReturnedAsIs(consumer),
-            "Extract" => ErrorType(consumer) is { } errorType && IsCollectionOf(consumer.Type, errorType) && ErrorHandlers(consumer).All(UsesItsError) && IsReturnedAsIs(consumer),
+            "Extract" => ErrorType(consumer) is { } errorType && IsCollectionOf(consumer.Type, errorType) && ErrorHandlers(consumer).All(ReturnsItsError) && IsReturnedAsIs(consumer),
             "TryGet" or "IsError" or "Deconstruct" => consumer.Arguments
                 .Where(argument => argument.Parameter?.Name == "errorValueIfError")
                 .Select(argument => (argument.Value as IDeclarationExpressionOperation)?.Expression ?? argument.Value)
@@ -374,15 +398,16 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             IAnonymousFunctionOperation function => function.Body.Operations.Any(
                 statement => Unwrap(statement) is { } unconditional && (Throws(unconditional) || unconditional is IInvocationOperation { TargetMethod.Name: markTransactionAsFailed, })
             ),
-            IMethodReferenceOperation { Method: var method, } => DoesNotReturn(method),
+            IMethodReferenceOperation { Method: var method, } => DoesNotReturn(method) || method.Name == markTransactionAsFailed,
             _ => false,
         };
 
-    static bool UsesItsError(IOperation handler)
+    /// <summary>Whether what the handler returns carries the error along: an error that is only logged, say, is not passed on.</summary>
+    static bool ReturnsItsError(IOperation handler)
         => handler switch {
-            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => function.Body.Descendants()
-                .OfType<IParameterReferenceOperation>()
-                .Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default)),
+            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => ReturnedValues(function).All(
+                value => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default))
+            ),
             _ => true,
         };
 
