@@ -41,7 +41,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
 
     static void AnalyzeMethod(OperationBlockAnalysisContext context)
     {
-        if (context.OwningSymbol is not IMethodSymbol method || method.Locations.FirstOrDefault() is not { } location) {
+        if (context.OwningSymbol is not IMethodSymbol { Locations: { Length: > 0, } locations, } method || locations[0] is not { } location) {
             return;
         }
         var operations = context.OperationBlocks.SelectMany(block => block.DescendantsAndSelf()).ToArray();
@@ -58,9 +58,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
                 );
             }
         } else if (handsOnItsFunction) {
-            context.ReportDiagnostic(
-                Diagnostic.Create(Rule, location, method.Name, "hands its function only to methods that run it in a rolled back transaction: mark it [RunsInRolledBackTransaction]")
-            );
+            context.ReportDiagnostic(Diagnostic.Create(Rule, location, method.Name, "hands its function only to methods that run it in a rolled back transaction: mark it [RunsInRolledBackTransaction]"));
         }
     }
 
