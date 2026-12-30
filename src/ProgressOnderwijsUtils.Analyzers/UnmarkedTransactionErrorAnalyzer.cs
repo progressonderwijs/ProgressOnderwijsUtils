@@ -60,7 +60,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     const string commitDespiteError = "CommitDespiteError";
     const string thisUse = "This use";
     static readonly ImmutableHashSet<string> settlesTransaction = ImmutableHashSet.Create("MarkTransactionAsFailedWhenError", commitDespiteError);
-    static readonly ImmutableHashSet<string> turnsErrorIntoSomethingElse = ImmutableHashSet.Create("Extract", "ExtractAsync", "WhenErrorTry", "WhenErrorTryAsync");
+    static readonly ImmutableHashSet<string> turnsErrorIntoSomethingElse = ImmutableHashSet.Create("Extract", "ExtractAsync", "WhenErrorTry", "WhenErrorTryAsync", "ValueOrNull", "ValueOrNullable");
     static readonly ImmutableHashSet<string> wrappersOfOneCarrier = ImmutableHashSet.Create("Nullable", "Task", "ValueTask", "ConfiguredTaskAwaitable", "ConfiguredValueTaskAwaitable", "TaskAwaiter", "ValueTaskAwaiter", "ConfiguredTaskAwaiter", "ConfiguredValueTaskAwaiter");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
