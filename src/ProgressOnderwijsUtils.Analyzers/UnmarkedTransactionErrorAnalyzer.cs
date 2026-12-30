@@ -420,10 +420,11 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         bool LocalFunctionMayReturnWrite(IMethodSymbol localFunction)
             => Remembered(
                 localFunction.OriginalDefinition,
-                () => operations.OfType<ILocalFunctionOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localFunction.OriginalDefinition)) is { } declaration
-                    && declaration.Descendants().OfType<IReturnOperation>()
-                        .Any(returnOperation => EnclosingFunction(returnOperation) == declaration && returnOperation.ReturnedValue is { } value && MayHoldWrite(value, value))
+                () => DeclarationOf(localFunction) is { } declaration && ReturnedValues(declaration).Any(value => MayHoldWrite(value, value))
             );
+
+        ILocalFunctionOperation? DeclarationOf(IMethodSymbol localFunction)
+            => operations.OfType<ILocalFunctionOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localFunction.OriginalDefinition));
 
         /// <summary>A symbol that is asked about while it is being worked out, refers to itself: that adds no write.</summary>
         bool Remembered(ISymbol symbol, System.Func<bool> compute)
@@ -512,16 +513,21 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             => (carriers.Contains(WithoutConversions(value).Type) || IsBareErrorTakenOut(WithoutConversions(value))) && MayHoldWrite(value, chain);
 
         /// <summary>
-        /// A function given to a step adds to the chain the carrier it returns, and every write in it that is not part of what it returns:
+        /// A function given to a step, as a lambda or as the name of a local function, adds to the chain the carrier it returns, and every write in it that is not part of what it returns:
         /// so a write that the function marks itself in what it returns, adds nothing.
         /// </summary>
         bool StepMayAddWrite(IArgumentOperation argument, IOperation chain)
         {
-            if (WithoutConversions(argument.Value) is not IAnonymousFunctionOperation function) {
+            IOperation? function = WithoutConversions(argument.Value) switch {
+                IAnonymousFunctionOperation lambda => lambda,
+                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction, } localFunction, } => DeclarationOf(localFunction),
+                _ => null,
+            };
+            if (function == null) {
                 return PassesOuterWriter(argument, chain) || IsCarrierThatMayHoldWrite(argument.Value, chain);
             }
             var returned = ReturnedValues(function);
-            return function.Body.Descendants().OfType<IArgumentOperation>()
+            return function.Descendants().OfType<IArgumentOperation>()
                     .Any(write => IsOuterWriter(write, chain) && returned.None(value => value.DescendantsAndSelf().Contains(write)))
                 || returned.Any(value => MayHoldWrite(value, chain));
         }
@@ -558,8 +564,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 ? local
                 : null;
 
-    static IOperation[] ReturnedValues(IAnonymousFunctionOperation function)
-        => function.Body.Descendants()
+    static IOperation[] ReturnedValues(IOperation function)
+        => function.Descendants()
             .OfType<IReturnOperation>()
             .Where(returnOperation => EnclosingFunction(returnOperation) == function)
             .Select(returnOperation => returnOperation.ReturnedValue)

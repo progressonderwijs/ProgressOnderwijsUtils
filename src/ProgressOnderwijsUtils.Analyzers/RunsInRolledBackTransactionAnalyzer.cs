@@ -95,9 +95,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
         if (call == null && !IsGivenAsArgument(reference)) {
             return false;
         }
-        var writersCalledWith = call != null
-            ? call.Arguments.Select(argument => WithoutConversions(argument.Value)).Where(value => value?.Type?.Name == "PDbTransactionWriter").ToArray()
-            : [];
+        var writersCalledWith = call?.Arguments.Select(argument => WithoutConversions(argument.Value)).Where(value => value?.Type?.Name == "PDbTransactionWriter").ToArray() ?? [];
         for (var current = reference; current.Parent is { } parent; current = parent) {
             if (parent is IArgumentOperation { Parent: IInvocationOperation invocation, Parameter.Type: var parameterType, }) {
                 if (IsMarked(invocation.TargetMethod)) {
@@ -120,10 +118,24 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
         return current.Parent is IArgumentOperation;
     }
 
-    /// <summary>A function that is called within a function given to a marked method must be called with the transaction that method gives, not with another one.</summary>
+    /// <summary>
+    /// A function that is called within a function given to a marked method must be called with the transaction that method gives, not with another one:
+    /// so with the parameter of the very function that is given, not of one that is made within it and can run later.
+    /// </summary>
     static bool IsGivenBy(IOperation? writer, IOperation argumentOfMarkedMethod)
         => writer is IParameterReferenceOperation { Parameter.ContainingSymbol: var function, }
-            && argumentOfMarkedMethod.Descendants().OfType<IAnonymousFunctionOperation>().Any(o => SymbolEqualityComparer.Default.Equals(o.Symbol, function));
+            && argumentOfMarkedMethod is IArgumentOperation { Value: var given, }
+            && FunctionOf(given) is { } givenFunction
+            && SymbolEqualityComparer.Default.Equals(givenFunction.Symbol, function);
+
+    static IAnonymousFunctionOperation? FunctionOf(IOperation? operation)
+        => operation switch {
+            IAnonymousFunctionOperation function => function,
+            IConversionOperation { Operand: var operand, } => FunctionOf(operand),
+            IDelegateCreationOperation { Target: var target, } => FunctionOf(target),
+            IParenthesizedOperation { Operand: var operand, } => FunctionOf(operand),
+            _ => null,
+        };
 
     static bool IsCalledWithOneOf(IOperation reference, ImmutableHashSet<ILocalSymbol> started)
         => reference.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } invocation
