@@ -20,6 +20,7 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// - asserted, with AssertOk.
 /// An error that is no carrier itself can be made into one where it is taken out: maybe.ErrorOrNull()?.ToCarrier().
 /// A function that is run where it stands, as in F(() => ...)(), passes on to that run.
+/// A transaction that is copied to another local is no longer recognised as the one a runner gave: use the runner's own parameter.
 /// Asking a local IsError() or IsOk() is accepted when the local has other uses and each of them marks or passes on; which path those are on isn't followed.
 /// And an error that TryGet or IsError puts in a local stays the error of the write: that local can only be passed on, or made into a carrier as Maybe.Error(error) does.
 /// Every other use is reported, whatever follows it: also a handler that marks the transaction itself, or a check that is followed by a throw.
@@ -89,13 +90,24 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             ? nameSyntax.GetLocation()
             : invocation.Syntax.GetLocation();
 
-    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe without turning its error into something else, is returned.</summary>
+    /// <summary>
+    /// Whether the Maybe, after any further steps that keep it a Maybe without turning its error into something else, is returned.
+    /// A Maybe that a function returns to a step of a chain isn't returned yet: it goes on in the result of that step.
+    /// </summary>
     static bool MaybeIsReturned(IOperation maybe)
     {
         var current = maybe;
         while (true) {
             switch (current.Parent) {
-                case IReturnOperation:
+                case IReturnOperation returnOperation:
+                    if (EnclosingFunction(returnOperation) is IAnonymousFunctionOperation function
+                        && function.Symbol.Parameters.All(parameter => !IsWriter(parameter.Type))
+                        && InvocationRunning(function) is { } step
+                        && IsMaybeOrTaskOfMaybe(step.Type)
+                        && !turnsErrorIntoSomethingElse.Contains(step.TargetMethod.Name)) {
+                        current = step;
+                        break;
+                    }
                     return true;
                 case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, }:
                     return Root(maybe).DescendantsAndSelf().OfType<ILocalReferenceOperation>()
@@ -179,7 +191,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
 
         public void ReportLostErrors()
         {
-            if (operations.OfType<IArgumentOperation>().None(argument => IsWriter(argument.Parameter?.Type))) {
+            if (operations.OfType<IArgumentOperation>().None(argument => IsWriter(argument.Parameter?.Type) || FunctionGivenByName(argument) != null)) {
                 return;
             }
             foreach (var operation in operations) {
@@ -220,6 +232,15 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     ReportWhenNeverRead(local, declarator);
                 } else if (operation is IIsPatternOperation { Pattern: var pattern, } && LocalThatCaptures(pattern) is { } captured) {
                     ReportWhenNeverRead(captured, pattern);
+                } else if (operation is IArgumentOperation { Parent: IInvocationOperation runner, } given
+                           && FunctionGivenByName(given) is { } named
+                           && IsTransactionRunner(named, runner)
+                           && carriers.Contains(runner.Type)
+                           && carriers.Contains(named.ReturnType)
+                           && !CarrierTypes.IsInErrorStateItself(named.ReturnType)) {
+                    context.ReportDiagnostic(
+                        Diagnostic.Create(Rule, given.Syntax.GetLocation(), $"Returning it in a collection to '{runner.TargetMethod.Name}', which runs the transaction and commits it,")
+                    );
                 } else if (operation is IInvocationOperation takingOut && LocalThatTakesTheErrorOut(takingOut) is { } error) {
                     if (!localsRead.Contains(error) && LocalMayHoldWrite(error)) {
                         context.ReportDiagnostic(Diagnostic.Create(Rule, NameLocation(takingOut), $"'{takingOut.TargetMethod.Name}', whose error '{error.Name}' is never read,"));
@@ -609,10 +630,17 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
 
     /// <summary>A runner is recognised by what it does, not by its name: it gives the function a transaction, without having been given one itself.</summary>
     static bool IsTransactionRunner(IAnonymousFunctionOperation function, IInvocationOperation runner)
-        => function.Symbol.Parameters.Any(parameter => IsWriter(parameter.Type))
+        => IsTransactionRunner(function.Symbol, runner) && !IsAlwaysRolledBack(function);
+
+    static bool IsTransactionRunner(IMethodSymbol function, IInvocationOperation runner)
+        => function.Parameters.Any(parameter => IsWriter(parameter.Type))
             && !IsWriter(runner.Instance?.Type)
             && runner.Arguments.None(argument => IsWriter(WithoutConversions(argument.Value).Type))
-            && !IsAlwaysRolledBack(function);
+            && !RunsInRolledBackTransactionAnalyzer.IsMarked(runner.TargetMethod);
+
+    /// <summary>A method that is given by its name, as in ExecuteInTransaction(Save), and that takes a transaction: it has no body here to look into, but its result type is known.</summary>
+    static IMethodSymbol? FunctionGivenByName(IArgumentOperation argument)
+        => WithoutConversions(argument.Value) is IMethodReferenceOperation { Method: var method, } && method.Parameters.Any(parameter => IsWriter(parameter.Type)) ? method : null;
 
     static IInvocationOperation? InvocationRunning(IAnonymousFunctionOperation function)
     {
