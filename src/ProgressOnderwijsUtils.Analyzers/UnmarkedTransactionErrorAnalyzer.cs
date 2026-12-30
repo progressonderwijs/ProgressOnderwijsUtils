@@ -27,7 +27,7 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// Known limits: a call that takes a carrier and results in a carrier is trusted to pass the error on, except for those that turn an error into
 /// something else by design, such as Extract and WhenErrorTry; a local holds a write when any value assigned to it does, and counts as passed on
 /// when every use of it passes it on, also when no use is reached on some path; a write is recognised
-/// by the PDbTransactionWriter it is given as an argument; and a result that a statement ignores is left to POU1001.
+/// by the PDbTransactionWriter it is given as an argument; and a Maybe that a statement ignores is left to POU1001, while any other carrier that a statement ignores is reported here.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
@@ -100,8 +100,14 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, }:
                     return Root(maybe).DescendantsAndSelf().OfType<ILocalReferenceOperation>()
                         .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local) && MaybeIsReturned(reference));
-                case IConversionOperation or IParenthesizedOperation or IAwaitOperation:
+                case IConversionOperation or IParenthesizedOperation or IAwaitOperation or ICoalesceOperation:
                     current = current.Parent;
+                    break;
+                case IConditionalOperation conditional when conditional.Condition != current:
+                    current = conditional;
+                    break;
+                case ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation switchExpression, } arm when arm.Value == current:
+                    current = switchExpression;
                     break;
                 case IArgumentOperation { Parent: IInvocationOperation invocation, } argument
                     when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type) && !turnsErrorIntoSomethingElse.Contains(invocation.TargetMethod.Name):
@@ -127,8 +133,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
 
         /// <summary>A transaction runner rolls back on a result that is in an error state itself, not on one that is hidden in a collection.</summary>
         public static bool IsInErrorStateItself(ITypeSymbol? type)
-            => type is INamedTypeSymbol named
-                && (CanBeInErrorState(named) || named is { Name: "Task" or "ValueTask" or "Nullable", TypeArguments.Length: 1, } && named.TypeArguments[0] is INamedTypeSymbol inner && CanBeInErrorState(inner));
+            => type != null
+                && (CanBeInErrorState(type) || type is INamedTypeSymbol { Name: "Task" or "ValueTask" or "Nullable", TypeArguments.Length: 1, } wrapper && CanBeInErrorState(wrapper.TypeArguments[0]));
 
         static bool IsCarrier(ITypeSymbol type, int nesting)
             => nesting <= deepestNesting
@@ -141,8 +147,12 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     _ => false,
                 };
 
-        static bool CanBeInErrorState(INamedTypeSymbol type)
-            => SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType(type) || type.AllInterfaces.Any(SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType);
+        static bool CanBeInErrorState(ITypeSymbol type)
+            => type switch {
+                INamedTypeSymbol named => SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType(named) || named.AllInterfaces.Any(SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType),
+                ITypeParameterSymbol typeParameter => typeParameter.ConstraintTypes.Any(CanBeInErrorState),
+                _ => false,
+            };
 
         static IEnumerable<ITypeSymbol> ElementTypes(INamedTypeSymbol type)
             => type.AllInterfaces.Prepend(type)
@@ -245,7 +255,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         }
 
         static bool IsAssignedHere(IOperation operation)
-            => operation.Parent is IDeclarationExpressionOperation || operation.Parent is ISimpleAssignmentOperation assignment && assignment.Target == operation;
+            => operation.Parent is IDeclarationExpressionOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out, }
+                || operation.Parent is ISimpleAssignmentOperation assignment && assignment.Target == operation;
 
         /// <summary>Describes what is done with the carrier when that neither marks the transaction nor passes the carrier on; null when it does.</summary>
         string? UseThatLosesTheError(IOperation carrier)
@@ -262,7 +273,9 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         string? UseOfCarrierThatLosesTheError(IOperation carrier)
         {
             switch (carrier.Parent) {
-                case null or IParenthesizedOperation or IAwaitOperation or ITranslatedQueryOperation or INameOfOperation or IExpressionStatementOperation:
+                case IExpressionStatementOperation:
+                    return carrier is IAssignmentOperation || SymbolMatcher.IsMaybe.IsSymbolOfType(carrier.Type) ? null : "Ignoring it";
+                case null or IParenthesizedOperation or IAwaitOperation or ITranslatedQueryOperation or INameOfOperation:
                 case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation, }:
                 case IForEachLoopOperation { Locals.Length: 1, } loop when loop.Collection == carrier:
                 case IIsPatternOperation isPattern when isPattern.Value == carrier && LocalThatCaptures(isPattern.Pattern) != null:

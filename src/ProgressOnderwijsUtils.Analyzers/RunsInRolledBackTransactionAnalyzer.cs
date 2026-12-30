@@ -11,6 +11,8 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// Analyzers can't see method bodies across assemblies, so the mark carries that knowledge along; this analyzer checks it where the method is defined.
 /// A method is rightly marked when it runs every function it takes that takes a PDbTransactionWriter in a rolled back transaction: by handing it only to marked methods,
 /// or by calling it with a transaction it starts itself and never commits.
+/// Known limits: what a method does with a transaction that it gives to another method isn't followed, so a helper that commits it isn't seen;
+/// and a CommitAndDispose anywhere in the method counts against every transaction it starts, also when it commits another one.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
@@ -85,10 +87,15 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// The nearest method that receives the function to run it in a transaction decides: a marked method further out doesn't help when one nearer commits.
     /// A method that returns a delegate only wraps the function, so the search goes on past it.
+    /// The function itself must be run or handed on: one that is only returned from a function given to a marked method, leaves it without having run.
     /// </summary>
     static bool IsHandedToMarkedMethod(IOperation reference)
     {
-        var writersCalledWith = reference.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } call && call.Instance == reference
+        var call = reference.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } invoked && invoked.Instance == reference ? invoked : null;
+        if (call == null && !IsGivenAsArgument(reference)) {
+            return false;
+        }
+        var writersCalledWith = call != null
             ? call.Arguments.Select(argument => WithoutConversions(argument.Value)).Where(value => value?.Type?.Name == "PDbTransactionWriter").ToArray()
             : [];
         for (var current = reference; current.Parent is { } parent; current = parent) {
@@ -102,6 +109,15 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
             }
         }
         return false;
+    }
+
+    static bool IsGivenAsArgument(IOperation reference)
+    {
+        var current = reference;
+        while (current.Parent is IConversionOperation or IDelegateCreationOperation or IParenthesizedOperation) {
+            current = current.Parent;
+        }
+        return current.Parent is IArgumentOperation;
     }
 
     /// <summary>A function that is called within a function given to a marked method must be called with the transaction that method gives, not with another one.</summary>
