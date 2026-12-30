@@ -134,6 +134,9 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 case IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { Name: "FromResult", ContainingType.Name: "Task" or "ValueTask", }, } wrapped, }:
                     current = wrapped;
                     break;
+                case IInvocationOperation { TargetMethod.Name: "ConfigureAwait", } configured when configured.Instance == current:
+                    current = configured;
+                    break;
                 default:
                     return false;
             }
@@ -539,10 +542,8 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                         break;
                     case IInvocationOperation invocation:
                         return invocation.TargetMethod.MethodKind == MethodKind.LocalFunction && LocalFunctionMayReturnWrite(invocation.TargetMethod)
-                            || PassesOuterWriter(invocation, chain)
-                            || invocation.Arguments.Any(argument => LocalFunctionGivenByName(argument) is { } named && PassesOuterWriter(named, chain))
-                            || invocation.Instance is { } calledOn && IsCarrierThatMayHoldWrite(calledOn, chain)
-                            || invocation.Arguments.Any(argument => IsCarrierThatMayHoldWrite(argument.Value, chain));
+                            || invocation.Instance is { } calledOn && (PassesOuterWriter(calledOn, chain) || IsCarrierThatMayHoldWrite(calledOn, chain))
+                            || invocation.Arguments.Any(argument => StepMayAddWrite(argument, chain));
                     case IObjectCreationOperation creation:
                         return PassesOuterWriter(creation, chain) || creation.Arguments.Any(argument => IsCarrierThatMayHoldWrite(argument.Value, chain));
                     default:
@@ -634,6 +635,9 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         for (var current = writer; current != null; current = current.Parent) {
             if (current is IAnonymousFunctionOperation function && SymbolEqualityComparer.Default.Equals(function.Symbol, parameter.ContainingSymbol)) {
                 return isWithinChain || IsAlwaysRolledBack(function);
+            }
+            if (current is ILocalFunctionOperation localFunction && SymbolEqualityComparer.Default.Equals(localFunction.Symbol, parameter.ContainingSymbol)) {
+                return isWithinChain;
             }
             if (current == chain) {
                 isWithinChain = false;

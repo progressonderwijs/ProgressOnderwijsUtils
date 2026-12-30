@@ -75,6 +75,7 @@ public sealed class RunsInRolledBackTransactionAnalyzerTest
     [InlineData("[RunsInRolledBackTransaction] static T Test<T>(PDbTransactionWriter outer, Func<PDbTransactionWriter, T> test) { var trans = StartTransaction(); trans = outer; return test(trans); }")]
     [InlineData("[RunsInRolledBackTransaction] static PDbTransactionWriter Test(Action<PDbTransactionWriter> test) { var trans = StartTransaction(); test(trans); return trans; }")]
     [InlineData("[RunsInRolledBackTransaction] static Func<PDbTransactionWriter, T> Test<T>(Func<PDbTransactionWriter, T> test) => RolledBack(_ => test);")]
+    [InlineData("[RunsInRolledBackTransaction] static Tuple<Func<PDbTransactionWriter, T>> Test<T>(Func<PDbTransactionWriter, T> test) => RolledBack(_ => new Tuple<Func<PDbTransactionWriter, T>>(test));")]
     [InlineData("[RunsInRolledBackTransaction] static Func<PDbTransactionWriter, T> Test<T>(Func<PDbTransactionWriter, T> test) => RolledBack(_ => new Func<PDbTransactionWriter, T>(conn => test(conn)));")]
     [InlineData("[RunsInRolledBackTransaction] static T Test<T>(PDbTransactionWriter outer, Func<PDbTransactionWriter, PDbTransactionWriter, T> test) { using var trans = StartTransaction(); return test(trans, outer); }")]
     public async Task A_method_that_wrongly_carries_the_mark_is_reported(string code)

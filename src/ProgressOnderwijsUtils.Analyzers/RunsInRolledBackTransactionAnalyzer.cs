@@ -115,7 +115,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
         while (current.Parent is IConversionOperation or IDelegateCreationOperation or IParenthesizedOperation) {
             current = current.Parent;
         }
-        return current.Parent is IArgumentOperation;
+        return current.Parent is IArgumentOperation { Parent: IInvocationOperation, };
     }
 
     /// <summary>
