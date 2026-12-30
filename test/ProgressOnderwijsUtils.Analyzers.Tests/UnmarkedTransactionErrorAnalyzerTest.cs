@@ -141,6 +141,8 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static bool Test(PDbTransactionWriter conn) => WriteWithProblem(conn).ErrorOrNull() != null;")]
     [InlineData("static bool Test(PDbTransactionWriter conn) => WriteWithProblem(conn).ErrorOrNull()?.IsError() ?? false;")]
     [InlineData("static bool Test(PDbTransactionWriter conn) => Confirm(conn).IsError();")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { Handle(Write(conn)); void Handle(Maybe<int, string> result) { result = Maybe.Ok(0); } }")]
+    [InlineData("static bool Test(PDbTransactionWriter conn) { var r = Write(conn); Log(nameof(r)); return r.IsError(); }")]
     [InlineData("static void Test(PDbTransactionWriter conn) { Maybe<int, string> Next(int value) => Write(conn); Read(conn).WhenOkTry(Next).IfError(e => Log(e)); }")]
     [InlineData("static void Test(PDbTransactionWriter conn) { Maybe<int, string> Next(int value) { Write(conn).AssertOk(); return Read(conn); } Read(conn).WhenOkTry(Next).IfError(e => Log(e)); }")]
     [InlineData("static void Test(PDbTransactionWriter conn) { Confirm(conn); }")]
@@ -339,6 +341,7 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).CommitDespiteError(conn, \"reason\");")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Write(conn).CommitDespiteError(conn, \"reason\").WhenOk(o => o + 1);")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) { var r = Write(conn).CommitDespiteError(conn, \"reason\"); return r; }")]
+    [InlineData("static Task<Maybe<int, string>> Test(PDbTransactionWriter conn) => Task.FromResult(Write(conn).CommitDespiteError(conn, \"reason\"));")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn) => Read(conn).WhenOkTry(_ => Write(conn).CommitDespiteError(conn, \"reason\"));")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn, bool flag) => flag ? Write(conn).CommitDespiteError(conn, \"reason\") : Read(conn);")]
     [InlineData("static Maybe<int, string> Test(PDbTransactionWriter conn, bool flag) => flag switch { true => Write(conn).CommitDespiteError(conn, \"reason\"), _ => Read(conn), };")]
@@ -369,6 +372,8 @@ public sealed class UnmarkedTransactionErrorAnalyzerTest
 
     [Theory]
     [InlineData("static void Test(PDbTransactionWriter conn) { var result = Write(conn); }")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var result = Write(conn); Log(nameof(result)); }")]
+    [InlineData("static void Test(PDbTransactionWriter conn) { var confirmation = Confirm(conn); Log(nameof(confirmation.Content)); }")]
     [InlineData("static async Task Test(PDbTransactionWriter conn) { var result = await WriteAsync(conn); }")]
     [InlineData("static void Test(PDbTransactionWriter conn) { foreach (var problem in Hook(conn)) { Log(\"x\"); } }")]
     public async Task A_written_carrier_in_a_local_that_is_never_read_is_reported(string code)

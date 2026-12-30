@@ -21,6 +21,7 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// An error that is no carrier itself can be made into one where it is taken out: maybe.ErrorOrNull()?.ToCarrier().
 /// A function that is run where it stands, as in F(() => ...)(), passes on to that run.
 /// A transaction that is copied to another local is no longer recognised as the one a runner gave: use the runner's own parameter.
+/// AssertOk on a task counts as asserting: that the task is awaited is left to the compiler and the threading analyzers (CS4014, VSTHRD110).
 /// Asking a local IsError() or IsOk() is accepted when the local has other uses and each of them marks or passes on; which path those are on isn't followed.
 /// And an error that TryGet or IsError puts in a local stays the error of the write: that local can only be passed on, or made into a carrier as Maybe.Error(error) does.
 /// Every other use is reported, whatever follows it: also a handler that marks the transaction itself, or a check that is followed by a throw.
@@ -129,6 +130,9 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type) && !turnsErrorIntoSomethingElse.Contains(invocation.TargetMethod.Name):
                     current = invocation;
                     break;
+                case IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { Name: "FromResult", ContainingType.Name: "Task" or "ValueTask", }, } wrapped, }:
+                    current = wrapped;
+                    break;
                 default:
                     return false;
             }
@@ -219,10 +223,10 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                         AssignedTo(error).Add(maybe);
                         _ = errorsTakenOut.Add(error);
                         break;
-                    case ILocalReferenceOperation reference when !IsAssignedHere(reference):
+                    case ILocalReferenceOperation reference when !IsNoUseOfItsValue(reference):
                         _ = localsRead.Add(reference.Local);
                         break;
-                    case IParameterReferenceOperation reference:
+                    case IParameterReferenceOperation reference when !IsNoUseOfItsValue(reference):
                         _ = localsRead.Add(reference.Parameter.OriginalDefinition);
                         break;
                 }
@@ -247,7 +251,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     }
                 } else if (operation.Parent is { } parent
                     && (carriers.Contains(operation.Type) || IsBareErrorTakenOut(operation))
-                    && !IsAssignedHere(operation)
+                    && !IsNoUseOfItsValue(operation)
                     && UseThatLosesTheError(operation) is { } use
                     && MayHoldWrite(operation, operation)) {
                     var location = parent switch {
@@ -275,9 +279,20 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             return values;
         }
 
-        static bool IsAssignedHere(IOperation operation)
+        /// <summary>A reference that is assigned to, or that only names the variable as nameof does, doesn't use what the variable holds.</summary>
+        static bool IsNoUseOfItsValue(IOperation operation)
             => operation.Parent is IDeclarationExpressionOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out, }
-                || operation.Parent is ISimpleAssignmentOperation assignment && assignment.Target == operation;
+                || operation.Parent is ISimpleAssignmentOperation assignment && assignment.Target == operation
+                || IsWithinNameOf(operation);
+
+        static bool IsWithinNameOf(IOperation operation)
+        {
+            var current = operation.Parent;
+            while (current is IMemberReferenceOperation) {
+                current = current.Parent;
+            }
+            return current is INameOfOperation;
+        }
 
         /// <summary>Describes what is done with the carrier when that neither marks the transaction nor passes the carrier on; null when it does.</summary>
         string? UseThatLosesTheError(IOperation carrier)
@@ -354,7 +369,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         bool OtherUsesPassItOn(ISymbol local)
         {
             var otherUses = operations
-                .Where(operation => SymbolEqualityComparer.Default.Equals(LocalReferredToBy(operation), local) && !IsAssignedHere(operation) && !IsCheckWithoutResult(operation))
+                .Where(operation => SymbolEqualityComparer.Default.Equals(LocalReferredToBy(operation), local) && !IsNoUseOfItsValue(operation) && !IsCheckWithoutResult(operation))
                 .ToArray();
             return otherUses.Any() && otherUses.All(use => UseThatLosesTheError(use) == null);
         }

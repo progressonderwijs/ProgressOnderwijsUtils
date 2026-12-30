@@ -10,7 +10,7 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// A method marked [RunsInRolledBackTransaction] tells the UnmarkedTransactionErrorAnalyzer that the function given to it is never committed.
 /// Analyzers can't see method bodies across assemblies, so the mark carries that knowledge along; this analyzer checks it where the method is defined.
 /// A method is rightly marked when it runs every function it takes that takes a PDbTransactionWriter in a rolled back transaction: by handing it only to marked methods,
-/// or by calling it with a transaction it starts itself and never commits.
+/// or by calling it with a transaction it starts itself with using and never commits.
 /// Known limits: what a method does with a transaction that it gives to another method isn't followed, so a helper that commits it isn't seen;
 /// and a CommitAndDispose anywhere in the method counts against every transaction it starts, also when it commits another one.
 /// </summary>
@@ -59,7 +59,7 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
                         Rule,
                         location,
                         method.Name,
-                        "is marked [RunsInRolledBackTransaction], but doesn't run every function it takes in a rolled back transaction: hand each only to methods marked so, or run it in a transaction you start and never commit"
+                        "is marked [RunsInRolledBackTransaction], but doesn't run every function it takes in a rolled back transaction: hand each only to methods marked so, or run it in a transaction you start with using and never commit"
                     )
                 );
             }
@@ -147,9 +147,13 @@ public sealed class RunsInRolledBackTransactionAnalyzer : DiagnosticAnalyzer
         => operations.OfType<IInvocationOperation>().Any(invocation => invocation.TargetMethod.Name == "CommitAndDispose")
             ? []
             : operations.OfType<IVariableDeclaratorOperation>()
-                .Where(declarator => WithoutConversions(declarator.GetVariableInitializer()?.Value) is IInvocationOperation { TargetMethod.Name: "StartTransaction", })
+                .Where(declarator => IsDeclaredWithUsing(declarator) && WithoutConversions(declarator.GetVariableInitializer()?.Value) is IInvocationOperation { TargetMethod.Name: "StartTransaction", })
                 .Select(declarator => declarator.Symbol)
                 .ToArray();
+
+    /// <summary>A transaction that is declared with using is disposed here, so it can't be committed by whoever it would be returned to; and it can't be replaced by another one.</summary>
+    static bool IsDeclaredWithUsing(IVariableDeclaratorOperation declarator)
+        => declarator.Parent is IVariableDeclarationOperation { Parent: IVariableDeclarationGroupOperation { Parent: IUsingDeclarationOperation or IUsingOperation, }, };
 
     static IOperation? WithoutConversions(IOperation? operation)
         => operation is IConversionOperation { Operand: var operand, } ? WithoutConversions(operand) : operation;
