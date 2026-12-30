@@ -21,6 +21,7 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// An error that is no carrier itself can be made into one where it is taken out: maybe.ErrorOrNull()?.ToCarrier().
 /// A function that is run where it stands, as in F(() => ...)(), passes on to that run.
 /// A transaction that is copied to another local is no longer recognised as the one a runner gave: use the runner's own parameter.
+/// Which transaction a mark names isn't compared with the one that wrote: code has one transaction at hand, and a second one alongside it is not followed.
 /// AssertOk on a task counts as asserting: that the task is awaited is left to the compiler and the threading analyzers (CS4014, VSTHRD110).
 /// Asking a local IsError() or IsOk() is accepted when the local has other uses and each of them marks or passes on; which path those are on isn't followed.
 /// And an error that TryGet or IsError puts in a local stays the error of the write: that local can only be passed on, or made into a carrier as Maybe.Error(error) does.
@@ -459,6 +460,10 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                 () => DeclarationOf(localFunction) is { } declaration && ReturnedValues(declaration).Any(value => MayHoldWrite(value, value))
             );
 
+        /// <summary>A local function that is given by its name, as in Select(Next), is like a lambda: its body is here to look into.</summary>
+        ILocalFunctionOperation? LocalFunctionGivenByName(IArgumentOperation argument)
+            => WithoutConversions(argument.Value) is IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction, } localFunction, } ? DeclarationOf(localFunction) : null;
+
         ILocalFunctionOperation? DeclarationOf(IMethodSymbol localFunction)
             => operations.OfType<ILocalFunctionOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localFunction.OriginalDefinition));
 
@@ -535,6 +540,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     case IInvocationOperation invocation:
                         return invocation.TargetMethod.MethodKind == MethodKind.LocalFunction && LocalFunctionMayReturnWrite(invocation.TargetMethod)
                             || PassesOuterWriter(invocation, chain)
+                            || invocation.Arguments.Any(argument => LocalFunctionGivenByName(argument) is { } named && PassesOuterWriter(named, chain))
                             || invocation.Instance is { } calledOn && IsCarrierThatMayHoldWrite(calledOn, chain)
                             || invocation.Arguments.Any(argument => IsCarrierThatMayHoldWrite(argument.Value, chain));
                     case IObjectCreationOperation creation:
@@ -554,11 +560,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         /// </summary>
         bool StepMayAddWrite(IArgumentOperation argument, IOperation chain)
         {
-            IOperation? function = WithoutConversions(argument.Value) switch {
-                IAnonymousFunctionOperation lambda => lambda,
-                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction, } localFunction, } => DeclarationOf(localFunction),
-                _ => null,
-            };
+            var function = WithoutConversions(argument.Value) as IAnonymousFunctionOperation ?? (IOperation?)LocalFunctionGivenByName(argument);
             if (function == null) {
                 return PassesOuterWriter(argument, chain) || IsCarrierThatMayHoldWrite(argument.Value, chain);
             }
