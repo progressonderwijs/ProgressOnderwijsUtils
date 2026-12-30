@@ -1,4 +1,4 @@
-using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -10,12 +10,24 @@ using Microsoft.CodeAnalysis.Operations;
 namespace ProgressOnderwijsUtils.Analyzers;
 
 /// <summary>
-/// A Maybe that may have written within a transaction must not have its error consumed without marking that transaction as failed, because the
-/// transaction would then be committed. Returning the Maybe is fine: the caller, and finally whatever runs the transaction, is then responsible.
-/// Returning just the error, as a nullable or in a collection, is fine too, except to whatever runs the transaction, which then commits.
+/// The error of a write in a transaction must not get lost, because the transaction would then be committed.
+/// Such an error is held by a carrier: a Maybe, anything else that implements ICanBeInErrorState, or a nullable, task, array or sequence of those.
+/// A carrier that results from a call that was given a transaction it doesn't own can only be:
+/// - marked, with MarkTransactionAsFailedWhenError or CommitDespiteError, after which anything goes;
+/// - passed on: returned, yielded, kept in a local (also by a pattern such as 'is { } error'), iterated with foreach, given to a call that results in a carrier again,
+///   or given to a local function, whose parameter then holds it like a local;
+///   a function passes it on by returning it when it is given its transaction, or else when it is given to a call that results in a carrier;
+/// - asserted, with AssertOk.
+/// An error that is no carrier itself can be made into one where it is taken out: maybe.ErrorOrNull()?.ToCarrier().
+/// A function that is run where it stands, as in F(() => ...)(), passes on to that run.
+/// Asking a local IsError() or IsOk() is accepted when the local has other uses and each of them marks or passes on; which path those are on isn't followed.
+/// And an error that TryGet or IsError puts in a local stays the error of the write: that local can only be passed on, or made into a carrier as Maybe.Error(error) does.
+/// Every other use is reported, whatever follows it: also a handler that marks the transaction itself, or a check that is followed by a throw.
 /// CommitDespiteError only settles an error that is consumed where it is called: a Maybe returned after it still rolls the transaction back.
-/// Known limits, as the analyzer follows the code without data or control flow analysis: a local is only followed from its initializer, not from a later
-/// assignment, nor into a copy in another local; and a throw or mark after an inspection such as IsOk counts, even when it runs only for an ok result.
+/// Known limits: a call that takes a carrier and results in a carrier is trusted to pass the error on, except for those that turn an error into
+/// something else by design, such as Extract and WhenErrorTry; a local holds a write when any value assigned to it does, and counts as passed on
+/// when every use of it passes it on, also when no use is reached on some path; a write is recognised
+/// by the PDbTransactionWriter it is given as an argument; and a result that a statement ignores is left to POU1001.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
@@ -25,7 +37,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         "POU1005",
 #pragma warning restore RS2008 // Enable analyzer release tracking
         "Transaction must be marked as failed",
-        "'{0}' consumes the error of a Maybe that may have written in a transaction, without marking that transaction as failed",
+        "{0} can loose the error of a write in a transaction: first mark that transaction as failed with MarkTransactionAsFailedWhenError, or pass the value on as a Maybe or another type that can be in an error state",
         "Functional",
         DiagnosticSeverity.Error,
         true
@@ -42,17 +54,11 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         true
     );
 
-    const string markTransactionAsFailed = "MarkTransactionAsFailed";
-
-    static readonly ImmutableHashSet<string> settlesTransaction = ImmutableHashSet.Create("MarkTransactionAsFailedWhenError", "CommitDespiteError");
-
-    static readonly ImmutableHashSet<string> consumersWithErrorHandler = ImmutableHashSet.Create(
-        "If", "IfAsync", "IfError", "IfErrorAsync", "IfOk", "IfOkAsync", "Extract", "ExtractAsync", "WhenErrorTry", "WhenErrorTryAsync"
-    );
-
-    static readonly ImmutableHashSet<string> consumersToInspectResultOf = ImmutableHashSet.Create(
-        "IsOk", "IsError", "TryGet", "Deconstruct", "AssertError", "ErrorOrNull", "ErrorOrNullable", "ValueOrNull", "ValueOrNullable", "Contains", "ContainsError"
-    );
+    const string commitDespiteError = "CommitDespiteError";
+    const string thisUse = "This use";
+    static readonly ImmutableHashSet<string> settlesTransaction = ImmutableHashSet.Create("MarkTransactionAsFailedWhenError", commitDespiteError);
+    static readonly ImmutableHashSet<string> turnsErrorIntoSomethingElse = ImmutableHashSet.Create("Extract", "ExtractAsync", "WhenErrorTry", "WhenErrorTryAsync");
+    static readonly ImmutableHashSet<string> wrappersOfOneCarrier = ImmutableHashSet.Create("Nullable", "Task", "ValueTask", "ConfiguredTaskAwaitable", "ConfiguredValueTaskAwaitable", "TaskAwaiter", "ValueTaskAwaiter", "ConfiguredTaskAwaiter", "ConfiguredValueTaskAwaiter");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [Rule, CommitDespiteErrorRule,];
@@ -61,31 +67,21 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
-        context.RegisterOperationAction(AnalyzeDiscard, OperationKind.SimpleAssignment);
-        context.RegisterOperationAction(AnalyzeUnreadLocal, OperationKind.VariableDeclarator);
+        context.RegisterOperationAction(AnalyzeCommitDespiteError, OperationKind.Invocation);
+        context.RegisterCompilationStartAction(
+            compilation => {
+                var carriers = new CarrierTypes();
+                compilation.RegisterOperationBlockAction(block => new WritesInBlock(block, carriers).ReportLostErrors());
+            }
+        );
     }
 
-    static void AnalyzeInvocation(OperationAnalysisContext context)
+    static void AnalyzeCommitDespiteError(OperationAnalysisContext context)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        var name = invocation.TargetMethod.Name;
-        if (name == "CommitDespiteError" && Receiver(invocation) is { } committed && IsMaybeOrTaskOfMaybe(committed.Type) && MaybeIsReturned(invocation)) {
+        if (invocation.TargetMethod.Name == commitDespiteError && Receiver(invocation) is { } committed && IsMaybeOrTaskOfMaybe(committed.Type) && MaybeIsReturned(invocation)) {
             context.ReportDiagnostic(Diagnostic.Create(CommitDespiteErrorRule, NameLocation(invocation)));
-            return;
         }
-        var hasErrorHandler = consumersWithErrorHandler.Contains(name);
-        if (!hasErrorHandler && !consumersToInspectResultOf.Contains(name)
-            || Receiver(invocation) is not { } receiver
-            || !IsMaybeOrTaskOfMaybe(receiver.Type)
-            || hasErrorHandler && HandlerSettlesTransaction(invocation)
-            || !MayHoldUnmarkedError(receiver, receiver)
-            || ErrorIsReturned(invocation)
-            || !hasErrorHandler && ErrorIsDealtWithAfter(invocation)
-            || name == "AssertError" && ErrorWasInspectedBefore(invocation, receiver)) {
-            return;
-        }
-        context.ReportDiagnostic(Diagnostic.Create(Rule, NameLocation(invocation), name));
     }
 
     static Location NameLocation(IInvocationOperation invocation)
@@ -93,28 +89,7 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             ? nameSyntax.GetLocation()
             : invocation.Syntax.GetLocation();
 
-    static void AnalyzeDiscard(OperationAnalysisContext context)
-    {
-        var assignment = (ISimpleAssignmentOperation)context.Operation;
-        if (assignment.Target is IDiscardOperation && IsMaybeOrTaskOfMaybe(assignment.Value.Type) && MayHoldUnmarkedError(assignment.Value, assignment.Value)) {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, assignment.Syntax.GetLocation(), "_ ="));
-        }
-    }
-
-    static void AnalyzeUnreadLocal(OperationAnalysisContext context)
-    {
-        var declarator = (IVariableDeclaratorOperation)context.Operation;
-        var local = declarator.Symbol;
-        if (declarator.GetVariableInitializer()?.Value is not { } value || !IsMaybeOrTaskOfMaybe(local.Type) || !MayHoldUnmarkedError(value, value)) {
-            return;
-        }
-        var isRead = Root(declarator).DescendantsAndSelf().OfType<ILocalReferenceOperation>().Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local));
-        if (!isRead) {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, declarator.Syntax.GetLocation(), $"var {local.Name}"));
-        }
-    }
-
-    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe without consuming its error, is returned.</summary>
+    /// <summary>Whether the Maybe, after any further steps that keep it a Maybe without turning its error into something else, is returned.</summary>
     static bool MaybeIsReturned(IOperation maybe)
     {
         var current = maybe;
@@ -129,11 +104,11 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
                     current = current.Parent;
                     break;
                 case IArgumentOperation { Parent: IInvocationOperation invocation, } argument
-                    when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type) && !consumersWithErrorHandler.Contains(invocation.TargetMethod.Name):
+                    when IsReceiverArgument(invocation, argument) && IsMaybeOrTaskOfMaybe(invocation.Type) && !turnsErrorIntoSomethingElse.Contains(invocation.TargetMethod.Name):
                     current = invocation;
                     break;
                 case IInvocationOperation invocation
-                    when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type) && !consumersWithErrorHandler.Contains(invocation.TargetMethod.Name):
+                    when invocation.Instance == current && IsMaybeOrTaskOfMaybe(invocation.Type) && !turnsErrorIntoSomethingElse.Contains(invocation.TargetMethod.Name):
                     current = invocation;
                     break;
                 default:
@@ -142,63 +117,433 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>
-    /// Walks a chain from its end to its start: whichever comes first decides, a step that marks the transaction or a step that may have written.
-    /// </summary>
-    static bool MayHoldUnmarkedError(IOperation maybe, IOperation chain)
+    sealed class CarrierTypes
     {
-        var current = maybe;
-        while (true) {
-            switch (current) {
-                case IConversionOperation conversion:
-                    current = conversion.Operand;
-                    break;
-                case IParenthesizedOperation parenthesized:
-                    current = parenthesized.Operand;
-                    break;
-                case IAwaitOperation await:
-                    current = await.Operation;
-                    break;
-                case ITranslatedQueryOperation query:
-                    current = query.Operation;
-                    break;
-                case IPropertyReferenceOperation { Instance: { } instance, }:
-                    current = instance;
-                    break;
-                case IConditionalOperation { WhenFalse: { } whenFalse, } conditional:
-                    return MayHoldUnmarkedError(conditional.WhenTrue, chain) || MayHoldUnmarkedError(whenFalse, chain);
-                case ILocalReferenceOperation localReference:
-                    return LocalMayHoldUnmarkedError(localReference);
-                case IInvocationOperation invocation when Receiver(invocation) is { } receiver && IsMaybeOrTaskOfMaybe(receiver.Type):
-                    if (settlesTransaction.Contains(invocation.TargetMethod.Name)
-                        || invocation.TargetMethod.Name is "WhenError" or "WhenErrorAsync" or "WhenErrorTry" or "WhenErrorTryAsync" && HandlerSettlesTransaction(invocation)) {
-                        return false;
-                    }
-                    if (invocation.Arguments.Any(argument => argument.Value != receiver && StepMayAddUnmarkedError(argument, chain))) {
-                        return true;
-                    }
-                    current = receiver;
-                    break;
-                default:
-                    return PassesOuterWriter(current, chain);
+        const int deepestNesting = 3;
+        readonly ConcurrentDictionary<ITypeSymbol, bool> known = new(SymbolEqualityComparer.Default);
+
+        public bool Contains(ITypeSymbol? type)
+            => type != null && known.GetOrAdd(type, static type => IsCarrier(type, 0));
+
+        /// <summary>A transaction runner rolls back on a result that is in an error state itself, not on one that is hidden in a collection.</summary>
+        public static bool IsInErrorStateItself(ITypeSymbol? type)
+            => type is INamedTypeSymbol named
+                && (CanBeInErrorState(named) || named is { Name: "Task" or "ValueTask" or "Nullable", TypeArguments.Length: 1, } && named.TypeArguments[0] is INamedTypeSymbol inner && CanBeInErrorState(inner));
+
+        static bool IsCarrier(ITypeSymbol type, int nesting)
+            => nesting <= deepestNesting
+                && type switch {
+                    IArrayTypeSymbol array => IsCarrier(array.ElementType, nesting + 1),
+                    ITypeParameterSymbol typeParameter => typeParameter.ConstraintTypes.Any(constraint => IsCarrier(constraint, nesting + 1)),
+                    INamedTypeSymbol named => CanBeInErrorState(named)
+                        || named.TypeArguments.Length == 1 && wrappersOfOneCarrier.Contains(named.Name) && IsCarrier(named.TypeArguments[0], nesting + 1)
+                        || named.SpecialType != SpecialType.System_String && ElementTypes(named).Any(element => IsCarrier(element, nesting + 1)),
+                    _ => false,
+                };
+
+        static bool CanBeInErrorState(INamedTypeSymbol type)
+            => SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType(type) || type.AllInterfaces.Any(SymbolMatcher.IsCanBeInErrorState.IsSymbolOfType);
+
+        static IEnumerable<ITypeSymbol> ElementTypes(INamedTypeSymbol type)
+            => type.AllInterfaces.Prepend(type)
+                .Where(sequence => sequence.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                .Select(sequence => sequence.TypeArguments[0]);
+    }
+
+    sealed class WritesInBlock
+    {
+        readonly OperationBlockAnalysisContext context;
+        readonly CarrierTypes carriers;
+        readonly IOperation[] operations;
+        readonly Dictionary<ISymbol, List<IOperation>> valuesAssignedTo = new(SymbolEqualityComparer.Default);
+        readonly HashSet<ISymbol> localsRead = new(SymbolEqualityComparer.Default);
+        readonly HashSet<ISymbol> errorsTakenOut = new(SymbolEqualityComparer.Default);
+        readonly Dictionary<ISymbol, bool> mayHoldWrite = new(SymbolEqualityComparer.Default);
+
+        public WritesInBlock(OperationBlockAnalysisContext context, CarrierTypes carriers)
+        {
+            this.context = context;
+            this.carriers = carriers;
+            operations = context.OperationBlocks.SelectMany(block => block.DescendantsAndSelf()).ToArray();
+        }
+
+        public void ReportLostErrors()
+        {
+            if (operations.OfType<IArgumentOperation>().None(argument => IsWriter(argument.Parameter?.Type))) {
+                return;
             }
+            foreach (var operation in operations) {
+                switch (operation) {
+                    case IVariableDeclaratorOperation declarator when declarator.GetVariableInitializer()?.Value is { } value:
+                        AssignedTo(declarator.Symbol).Add(value);
+                        break;
+                    case ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var local, }, Value: var value, }:
+                        AssignedTo(local).Add(value);
+                        break;
+                    case IForEachLoopOperation { Locals.Length: 1, Collection: var collection, } loop:
+                        AssignedTo(loop.Locals[0]).Add(collection);
+                        break;
+                    case IIsPatternOperation { Value: var value, Pattern: var pattern, } when LocalThatCaptures(pattern) is { } captured:
+                        AssignedTo(captured).Add(value);
+                        break;
+                    case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction, } invocation:
+                        foreach (var argument in invocation.Arguments) {
+                            if (argument.Parameter is { } parameter) {
+                                AssignedTo(parameter.OriginalDefinition).Add(argument.Value);
+                            }
+                        }
+                        break;
+                    case IInvocationOperation invocation when LocalThatTakesTheErrorOut(invocation) is { } error && Receiver(invocation) is { } maybe:
+                        AssignedTo(error).Add(maybe);
+                        _ = errorsTakenOut.Add(error);
+                        break;
+                    case ILocalReferenceOperation reference when !IsAssignedHere(reference):
+                        _ = localsRead.Add(reference.Local);
+                        break;
+                    case IParameterReferenceOperation reference:
+                        _ = localsRead.Add(reference.Parameter.OriginalDefinition);
+                        break;
+                }
+            }
+            foreach (var operation in operations) {
+                if (operation is IVariableDeclaratorOperation { Symbol: var local, } declarator) {
+                    ReportWhenNeverRead(local, declarator);
+                } else if (operation is IIsPatternOperation { Pattern: var pattern, } && LocalThatCaptures(pattern) is { } captured) {
+                    ReportWhenNeverRead(captured, pattern);
+                } else if (operation is IInvocationOperation takingOut && LocalThatTakesTheErrorOut(takingOut) is { } error) {
+                    if (!localsRead.Contains(error) && LocalMayHoldWrite(error)) {
+                        context.ReportDiagnostic(Diagnostic.Create(Rule, NameLocation(takingOut), $"'{takingOut.TargetMethod.Name}', whose error '{error.Name}' is never read,"));
+                    }
+                } else if (operation.Parent is { } parent
+                    && (carriers.Contains(operation.Type) || IsBareErrorTakenOut(operation))
+                    && !IsAssignedHere(operation)
+                    && UseThatLosesTheError(operation) is { } use
+                    && MayHoldWrite(operation, operation)) {
+                    var location = parent switch {
+                        IInvocationOperation invocation => NameLocation(invocation),
+                        IArgumentOperation { Parent: IInvocationOperation invocation, } => NameLocation(invocation),
+                        _ => parent.Syntax.GetLocation(),
+                    };
+                    context.ReportDiagnostic(Diagnostic.Create(Rule, location, use));
+                }
+            }
+        }
+
+        void ReportWhenNeverRead(ILocalSymbol local, IOperation declaration)
+        {
+            if (carriers.Contains(local.Type) && !localsRead.Contains(local) && LocalMayHoldWrite(local)) {
+                context.ReportDiagnostic(Diagnostic.Create(Rule, declaration.Syntax.GetLocation(), $"The local '{local.Name}', which is never read,"));
+            }
+        }
+
+        List<IOperation> AssignedTo(ISymbol local)
+        {
+            if (!valuesAssignedTo.TryGetValue(local, out var values)) {
+                valuesAssignedTo[local] = values = [];
+            }
+            return values;
+        }
+
+        static bool IsAssignedHere(IOperation operation)
+            => operation.Parent is IDeclarationExpressionOperation || operation.Parent is ISimpleAssignmentOperation assignment && assignment.Target == operation;
+
+        /// <summary>Describes what is done with the carrier when that neither marks the transaction nor passes the carrier on; null when it does.</summary>
+        string? UseThatLosesTheError(IOperation carrier)
+            => !carriers.Contains(carrier.Type)
+                ? UseOfBareErrorThatLosesIt(carrier)
+                : UseOfCarrierThatLosesTheError(carrier) is not { } use
+                    ? null
+                    : carrier.Syntax is LetClauseSyntax
+                        ? null
+                        : carrier.Syntax.Parent is LetClauseSyntax let
+                            ? $"Binding it with 'let {let.Identifier.ValueText} =' in a query, which keeps the error out of the query's result (bind it with 'from {let.Identifier.ValueText} in' instead),"
+                            : use;
+
+        string? UseOfCarrierThatLosesTheError(IOperation carrier)
+        {
+            switch (carrier.Parent) {
+                case null or IParenthesizedOperation or IAwaitOperation or ITranslatedQueryOperation or INameOfOperation or IExpressionStatementOperation:
+                case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation, }:
+                case IForEachLoopOperation { Locals.Length: 1, } loop when loop.Collection == carrier:
+                case IIsPatternOperation isPattern when isPattern.Value == carrier && LocalThatCaptures(isPattern.Pattern) != null:
+                case IConversionOperation { Parent: IForEachLoopOperation { Locals.Length: 1, } loopOverConverted, } converted when loopOverConverted.Collection == converted:
+                    return null;
+                case IConversionOperation { Parent: IBinaryOperation, }:
+                    return "This comparison";
+                case IConversionOperation conversion:
+                    return UnlessCarrier(conversion.Type, $"The conversion to '{conversion.Type?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'");
+                case IConditionalOperation conditional when conditional.Condition != carrier:
+                    return UnlessCarrier(conditional.Type, thisUse);
+                case ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation switchExpression, } arm when arm.Value == carrier:
+                    return UnlessCarrier(switchExpression.Type, thisUse);
+                case ICoalesceOperation coalesce:
+                    return UnlessCarrier(coalesce.Type, thisUse);
+                case IConditionalAccessOperation conditionalAccess:
+                    return conditionalAccess.Operation == carrier ? null : UnlessCarrier(conditionalAccess.Type, thisUse);
+                case IArrayInitializerOperation { Parent: IArrayCreationOperation array, }:
+                    return UnlessCarrier(array.Type, thisUse);
+                case ICollectionExpressionOperation collection:
+                    return UnlessCarrier(collection.Type, thisUse);
+                case ISpreadOperation { Parent: ICollectionExpressionOperation collection, }:
+                    return UnlessCarrier(collection.Type, thisUse);
+                case IMemberReferenceOperation member when member.Instance == carrier:
+                    return UnlessCarrier(member.Type, $"'{member.Member.Name}'");
+                case IArrayElementReferenceOperation element when element.ArrayReference == carrier:
+                    return UnlessCarrier(element.Type, thisUse);
+                case IReturnOperation returnOperation:
+                    return ReturnThatLosesTheError(returnOperation, carrier);
+                case ISimpleAssignmentOperation assignment when assignment.Value == carrier:
+                    return assignment.Target switch {
+                        ILocalReferenceOperation => null,
+                        IDiscardOperation => "'_ ='",
+                        _ => "Storing it outside a local",
+                    };
+                case IInvocationOperation { TargetMethod.Name: "IsError" or "IsOk", Arguments.Length: 0, } check when check.Instance == carrier && LocalReferredToBy(carrier) is { } local:
+                    return OtherUsesPassItOn(local) ? null : $"'{check.TargetMethod.Name}', when not every other use of '{local.Name}' marks the transaction or passes it on,";
+                case IInvocationOperation invocation when invocation.Instance == carrier:
+                    return CallThatLosesTheError(invocation, true);
+                case IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { MethodKind: MethodKind.LocalFunction, } localFunction, }, Parameter: { } parameter, }:
+                    return localsRead.Contains(parameter.OriginalDefinition) ? null : $"'{localFunction.Name}', which never reads it,";
+                case IArgumentOperation { Parent: IInvocationOperation invocation, } argument:
+                    return CallThatLosesTheError(invocation, IsReceiverArgument(invocation, argument));
+                case IArgumentOperation { Parent: IObjectCreationOperation creation, }:
+                    return UnlessCarrier(creation.Type, $"'new {creation.Type?.Name}'");
+                default:
+                    return thisUse;
+            }
+        }
+
+        /// <summary>
+        /// Only asking a local whether it is an error loses nothing, as long as the local is used for something else as well, and each of those uses marks the transaction or passes it on.
+        /// Which of those uses is reached after the check isn't followed.
+        /// </summary>
+        bool OtherUsesPassItOn(ISymbol local)
+        {
+            var otherUses = operations
+                .Where(operation => SymbolEqualityComparer.Default.Equals(LocalReferredToBy(operation), local) && !IsAssignedHere(operation) && !IsCheckWithoutResult(operation))
+                .ToArray();
+            return otherUses.Any() && otherUses.All(use => UseThatLosesTheError(use) == null);
+        }
+
+        static bool IsCheckWithoutResult(IOperation reference)
+            => reference.Parent is IInvocationOperation { TargetMethod.Name: "IsError" or "IsOk", Arguments.Length: 0, } check && check.Instance == reference;
+
+        static ISymbol? LocalReferredToBy(IOperation operation)
+            => operation switch {
+                ILocalReferenceOperation reference => reference.Local,
+                IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.LocalFunction, }, } reference => reference.Parameter.OriginalDefinition,
+                _ => null,
+            };
+
+        bool IsBareErrorTakenOut(IOperation operation)
+            => operation is ILocalReferenceOperation { Local: var local, } && errorsTakenOut.Contains(local) && !carriers.Contains(local.Type);
+
+        /// <summary>
+        /// An error that is taken out of a Maybe into a local, as TryGet(out var ok, out var error) does, is no carrier itself when its type isn't one:
+        /// it stays the error of the write, and can only be made into a carrier again, as Maybe.Error(error) does.
+        /// </summary>
+        string? UseOfBareErrorThatLosesIt(IOperation error)
+        {
+            var current = error;
+            while (current.Parent is IConversionOperation or IParenthesizedOperation && !carriers.Contains(current.Parent.Type)) {
+                current = current.Parent;
+            }
+            return current.Parent switch {
+                IConversionOperation or INameOfOperation => null,
+                IArgumentOperation { Parent: IInvocationOperation invocation, } => UnlessCarrier(invocation.Type, $"'{invocation.TargetMethod.Name}'"),
+                IArgumentOperation { Parent: IObjectCreationOperation creation, } => UnlessCarrier(creation.Type, $"'new {creation.Type?.Name}'"),
+                IInvocationOperation invocation when invocation.Instance == current => UnlessCarrier(invocation.Type, $"'{invocation.TargetMethod.Name}'"),
+                IConditionalAccessOperation conditionalAccess when conditionalAccess.Operation == current => UnlessCarrier(conditionalAccess.Type, thisUse),
+                _ => "This use of the error that was taken out",
+            };
+        }
+
+        string? UnlessCarrier(ITypeSymbol? result, string use)
+            => carriers.Contains(result) ? null : use;
+
+        string? CallThatLosesTheError(IInvocationOperation invocation, bool isCalledOnCarrier)
+        {
+            var name = invocation.TargetMethod.Name;
+            return isCalledOnCarrier && (settlesTransaction.Contains(name) || name == "AssertOk" || IsErrorThatBecomesCarrier(invocation) || LocalThatTakesTheErrorOut(invocation) != null)
+                ? null
+                : isCalledOnCarrier && turnsErrorIntoSomethingElse.Contains(name)
+                    ? $"'{name}'"
+                    : UnlessCarrier(invocation.Type, $"'{name}'");
+        }
+
+        /// <summary>
+        /// In maybe.ErrorOrNull()?.ToCarrier() the error itself is no carrier, but what is made of it is: and ?. makes nothing of an ok result, which stays null.
+        /// </summary>
+        bool IsErrorThatBecomesCarrier(IInvocationOperation invocation)
+            => invocation.TargetMethod.Name is "ErrorOrNull" or "ErrorOrNullable"
+                && invocation.Parent is IConditionalAccessOperation conditionalAccess
+                && conditionalAccess.Operation == invocation
+                && carriers.Contains(conditionalAccess.Type);
+
+        /// <summary>
+        /// A method passes the carrier on to its caller, and so does a function that is given its transaction: whoever calls it passes that transaction,
+        /// and is checked there. A function that uses a transaction from around it must be given to a call that results in a carrier itself.
+        /// And a transaction runner commits unless its result is in an error state itself.
+        /// </summary>
+        string? ReturnThatLosesTheError(IReturnOperation returnOperation, IOperation carrier)
+        {
+            if (EnclosingFunction(returnOperation) is not IAnonymousFunctionOperation function) {
+                return null;
+            }
+            var runner = InvocationRunning(function) is { } given ? RunOfReturnedFunction(function, given) ?? given : null;
+            return runner != null && IsTransactionRunner(function, runner) && carriers.Contains(runner.Type) && !CarrierTypes.IsInErrorStateItself(carrier.Type)
+                ? $"Returning it in a collection to '{runner.TargetMethod.Name}', which runs the transaction and commits it,"
+                : function.Symbol.Parameters.Any(parameter => IsWriter(parameter.Type))
+                    ? null
+                    : runner == null
+                        ? "Returning it from a function that isn't run here"
+                        : UnlessCarrier(runner.Type, $"Returning it from a function given to '{runner.TargetMethod.Name}'");
+        }
+
+        /// <summary>A parameter of a local function is like a local: it holds what the calls in this block give it.</summary>
+        bool LocalMayHoldWrite(ISymbol local)
+            => Remembered(local, () => valuesAssignedTo.TryGetValue(local, out var values) && values.Any(value => MayHoldWrite(value, value)));
+
+        bool LocalFunctionMayReturnWrite(IMethodSymbol localFunction)
+            => Remembered(
+                localFunction.OriginalDefinition,
+                () => operations.OfType<ILocalFunctionOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localFunction.OriginalDefinition)) is { } declaration
+                    && declaration.Descendants().OfType<IReturnOperation>()
+                        .Any(returnOperation => EnclosingFunction(returnOperation) == declaration && returnOperation.ReturnedValue is { } value && MayHoldWrite(value, value))
+            );
+
+        /// <summary>A symbol that is asked about while it is being worked out, refers to itself: that adds no write.</summary>
+        bool Remembered(ISymbol symbol, System.Func<bool> compute)
+        {
+            if (mayHoldWrite.TryGetValue(symbol, out var known)) {
+                return known;
+            }
+            mayHoldWrite[symbol] = false;
+            return mayHoldWrite[symbol] = compute();
+        }
+
+        /// <summary>
+        /// Walks a chain from its end to its start: whichever comes first decides, a step that marks the transaction or a step that may have written.
+        /// </summary>
+        bool MayHoldWrite(IOperation carrier, IOperation chain)
+        {
+            var current = carrier;
+            while (true) {
+                switch (current) {
+                    case IConversionOperation conversion:
+                        current = conversion.Operand;
+                        break;
+                    case IParenthesizedOperation parenthesized:
+                        current = parenthesized.Operand;
+                        break;
+                    case IAwaitOperation await:
+                        current = await.Operation;
+                        break;
+                    case ITranslatedQueryOperation query:
+                        current = query.Operation;
+                        break;
+                    case ISimpleAssignmentOperation assignment:
+                        current = assignment.Value;
+                        break;
+                    case IMemberReferenceOperation { Instance: { } instance, }:
+                        current = instance;
+                        break;
+                    case IConditionalAccessOperation conditionalAccess when carriers.Contains(conditionalAccess.Operation.Type):
+                        current = conditionalAccess.WhenNotNull;
+                        break;
+                    case IConditionalAccessOperation conditionalAccess:
+                        return MayHoldWrite(conditionalAccess.WhenNotNull, chain) || MayHoldWrite(conditionalAccess.Operation, chain);
+                    case IConditionalAccessInstanceOperation when ConditionalAccessOf(current) is { } conditionalAccess:
+                        current = conditionalAccess.Operation;
+                        break;
+                    case IArrayElementReferenceOperation element:
+                        current = element.ArrayReference;
+                        break;
+                    case IConditionalOperation { WhenFalse: { } whenFalse, } conditional:
+                        return MayHoldWrite(conditional.WhenTrue, chain) || MayHoldWrite(whenFalse, chain);
+                    case ISwitchExpressionOperation switchExpression:
+                        return switchExpression.Arms.Any(arm => MayHoldWrite(arm.Value, chain));
+                    case ICoalesceOperation coalesce:
+                        return MayHoldWrite(coalesce.Value, chain) || MayHoldWrite(coalesce.WhenNull, chain);
+                    case IArrayCreationOperation { Initializer: { } initializer, }:
+                        return initializer.ElementValues.Any(element => MayHoldWrite(element, chain));
+                    case ICollectionExpressionOperation collection:
+                        return collection.Elements.Any(element => MayHoldWrite(element is ISpreadOperation spread ? spread.Operand : element, chain));
+                    case ILocalReferenceOperation localReference:
+                        return LocalMayHoldWrite(localReference.Local);
+                    case IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.LocalFunction, }, } parameterReference:
+                        return LocalMayHoldWrite(parameterReference.Parameter.OriginalDefinition);
+                    case IInvocationOperation invocation when Receiver(invocation) is { } receiver && carriers.Contains(receiver.Type):
+                        if (settlesTransaction.Contains(invocation.TargetMethod.Name)) {
+                            return false;
+                        }
+                        if (invocation.Arguments.Any(argument => argument.Value != receiver && StepMayAddWrite(argument, chain))) {
+                            return true;
+                        }
+                        current = receiver;
+                        break;
+                    case IInvocationOperation invocation:
+                        return invocation.TargetMethod.MethodKind == MethodKind.LocalFunction && LocalFunctionMayReturnWrite(invocation.TargetMethod)
+                            || PassesOuterWriter(invocation, chain)
+                            || invocation.Instance is { } calledOn && IsCarrierThatMayHoldWrite(calledOn, chain)
+                            || invocation.Arguments.Any(argument => IsCarrierThatMayHoldWrite(argument.Value, chain));
+                    case IObjectCreationOperation creation:
+                        return PassesOuterWriter(creation, chain) || creation.Arguments.Any(argument => IsCarrierThatMayHoldWrite(argument.Value, chain));
+                    default:
+                        return PassesOuterWriter(current, chain);
+                }
+            }
+        }
+
+        bool IsCarrierThatMayHoldWrite(IOperation value, IOperation chain)
+            => (carriers.Contains(WithoutConversions(value).Type) || IsBareErrorTakenOut(WithoutConversions(value))) && MayHoldWrite(value, chain);
+
+        /// <summary>
+        /// A function given to a step adds to the chain the carrier it returns, and every write in it that is not part of what it returns:
+        /// so a write that the function marks itself in what it returns, adds nothing.
+        /// </summary>
+        bool StepMayAddWrite(IArgumentOperation argument, IOperation chain)
+        {
+            if (WithoutConversions(argument.Value) is not IAnonymousFunctionOperation function) {
+                return PassesOuterWriter(argument, chain) || IsCarrierThatMayHoldWrite(argument.Value, chain);
+            }
+            var returned = ReturnedValues(function);
+            return function.Body.Descendants().OfType<IArgumentOperation>()
+                    .Any(write => IsOuterWriter(write, chain) && returned.None(value => value.DescendantsAndSelf().Contains(write)))
+                || returned.Any(value => MayHoldWrite(value, chain));
         }
     }
 
-    /// <summary>
-    /// A function given to a step adds to the chain only the Maybe it returns: when every write in it is part of what it returns, that Maybe decides,
-    /// so a write that the function marks itself adds no unmarked error.
-    /// </summary>
-    static bool StepMayAddUnmarkedError(IArgumentOperation argument, IOperation chain)
+    /// <summary>In a?.b?.c the instance that .b is read from sits in the operation of the inner access, yet belongs to the outer one: the one it is in the WhenNotNull of.</summary>
+    static IConditionalAccessOperation? ConditionalAccessOf(IOperation instance)
     {
-        if (WithoutConversions(argument.Value) is not IAnonymousFunctionOperation function) {
-            return PassesOuterWriter(argument, chain);
+        for (var current = instance; current.Parent is { } parent; current = parent) {
+            if (parent is IConditionalAccessOperation conditionalAccess && conditionalAccess.WhenNotNull == current) {
+                return conditionalAccess;
+            }
         }
-        var returned = ReturnedValues(function);
-        return function.Body.Descendants().OfType<IArgumentOperation>()
-                .Any(write => PassesOuterWriter(write, chain) && !returned.Any(value => value.DescendantsAndSelf().Contains(write)))
-            || returned.Any(value => MayHoldUnmarkedError(value, chain));
+        return null;
     }
+
+    /// <summary>
+    /// A pattern that only captures the whole value in a local, such as 'is { } error', 'is var result' or 'is not { } error', keeps the carrier in that local:
+    /// what matters is what happens to the local. A pattern that only tests, such as 'is null', captures nothing.
+    /// </summary>
+    static ILocalSymbol? LocalThatCaptures(IPatternOperation pattern)
+        => pattern switch {
+            INegatedPatternOperation { Pattern: var negated, } => LocalThatCaptures(negated),
+            IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local, } => local,
+            IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol local, DeconstructionSubpatterns.Length: 0, PropertySubpatterns.Length: 0, } => local,
+            _ => null,
+        };
+
+    /// <summary>The local that a call such as TryGet(out var ok, out var error) or IsError(out var error) on a Maybe puts the error in; none when the error is discarded.</summary>
+    static ILocalSymbol? LocalThatTakesTheErrorOut(IInvocationOperation invocation)
+        => IsMaybeOrTaskOfMaybe(Receiver(invocation)?.Type)
+            && invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "errorValueIfError")?.Value is { } error
+            && ((error as IDeclarationExpressionOperation)?.Expression ?? error) is ILocalReferenceOperation { Local: var local, }
+                ? local
+                : null;
 
     static IOperation[] ReturnedValues(IAnonymousFunctionOperation function)
         => function.Body.Descendants()
@@ -208,255 +553,20 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
             .OfType<IOperation>()
             .ToArray();
 
-    static bool LocalMayHoldUnmarkedError(ILocalReferenceOperation localReference)
-    {
-        var root = Root(localReference);
-        var declarator = root.DescendantsAndSelf().OfType<IVariableDeclaratorOperation>().FirstOrDefault(o => SymbolEqualityComparer.Default.Equals(o.Symbol, localReference.Local));
-        var value = declarator?.GetVariableInitializer()?.Value;
-        if (value == null || !MayHoldUnmarkedError(value, value)) {
-            return false;
-        }
-        var errorIsPassedOnOrSettled = root.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
-            .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, localReference.Local) && ErrorIsPassedOnOrSettled(reference));
-        return !errorIsPassedOnOrSettled;
-    }
-
-    /// <summary>Whether this use of the Maybe returns it, gives it to other code, asserts that it is ok, or marks the transaction.</summary>
-    static bool ErrorIsPassedOnOrSettled(IOperation reference)
-    {
-        var current = reference;
-        while (true) {
-            switch (current.Parent) {
-                case IConversionOperation or IParenthesizedOperation or IAwaitOperation or IPropertyReferenceOperation or ITranslatedQueryOperation:
-                    current = current.Parent;
-                    break;
-                case IArgumentOperation { Parent: IInvocationOperation invocation, } when Receiver(invocation) == current || IsReceiverArgument(invocation, current.Parent):
-                    if (ErrorIsReturned(invocation)) {
-                        return true;
-                    }
-                    if (StepSettles(invocation) is { } settles) {
-                        return settles;
-                    }
-                    current = invocation;
-                    break;
-                case IInvocationOperation invocation when invocation.Instance == current:
-                    if (StepSettles(invocation) is { } settlesInstance) {
-                        return settlesInstance;
-                    }
-                    current = invocation;
-                    break;
-                case IExpressionStatementOperation or IConditionalOperation or IUnaryOperation or IBinaryOperation or null:
-                    return false;
-                default:
-                    return true;
-            }
-        }
-    }
-
-    static bool? StepSettles(IInvocationOperation invocation)
-    {
-        var name = invocation.TargetMethod.Name;
-        return name == "AssertOk" || settlesTransaction.Contains(name) ? true
-            : consumersWithErrorHandler.Contains(name) || name is "WhenError" or "WhenErrorAsync" ? HandlerSettlesTransaction(invocation) ? true : IsMaybeOrTaskOfMaybe(invocation.Type) ? null : false
-            : IsMaybeOrTaskOfMaybe(invocation.Type) ? null
-            : false;
-    }
-
-    static bool IsReceiverArgument(IInvocationOperation invocation, IOperation argument)
-        => invocation is { Instance: null, TargetMethod.IsExtensionMethod: true, Arguments.Length: > 0, } && invocation.Arguments[0] == argument;
-
-    /// <summary>
-    /// An error that is inspected instead of handled by a lambda counts as dealt with when, after it, the statement that inspects it, or a statement
-    /// that uses a local the inspection fills, marks the transaction, throws, or returns an error itself.
-    /// </summary>
-    static bool ErrorIsDealtWithAfter(IInvocationOperation invocation)
-    {
-        var root = Root(invocation);
-        var localsFilled = LocalsFilledBy(invocation).ToImmutableHashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
-        var statementsUsingThem = root.DescendantsAndSelf()
-            .OfType<ILocalReferenceOperation>()
-            .Where(reference => localsFilled.Contains(reference.Local))
-            .Select(Statement);
-        return statementsUsingThem.Prepend(Statement(invocation))
-            .SelectMany(statement => statement.DescendantsAndSelf())
-            .Where(o => o.Syntax.SpanStart > invocation.Syntax.SpanStart)
-            .Any(
-                o => Throws(o)
-                    || o is IInvocationOperation later
-                    && (later.TargetMethod.Name == markTransactionAsFailed
-                        || later.TargetMethod is { Name: "Error", ContainingType.Name: "Maybe", })
-            );
-    }
-
-    static IEnumerable<ILocalSymbol> LocalsFilledBy(IInvocationOperation invocation)
-    {
-        var outArguments = invocation.Arguments
-            .Select(argument => (argument.Value as IDeclarationExpressionOperation)?.Expression ?? argument.Value)
-            .OfType<ILocalReferenceOperation>()
-            .Select(reference => reference.Local);
-        IOperation current = invocation;
-        while (current.Parent is IConversionOperation or IParenthesizedOperation) {
-            current = current.Parent;
-        }
-        var assigned = current.Parent switch {
-            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, } => local,
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var local, }, } => local,
-            _ => null,
-        };
-        return assigned == null ? outArguments : outArguments.Append(assigned);
-    }
-
-    /// <summary>
-    /// An AssertError typically follows a check such as IsError on the same local: that check already decides whether the error is dealt with, and carries any report.
-    /// </summary>
-    static bool ErrorWasInspectedBefore(IInvocationOperation assertError, IOperation receiver)
-        => receiver is ILocalReferenceOperation { Local: var local, }
-            && Root(assertError).DescendantsAndSelf().OfType<IInvocationOperation>().Any(
-                earlier => earlier.Syntax.SpanStart < assertError.Syntax.SpanStart
-                    && consumersToInspectResultOf.Contains(earlier.TargetMethod.Name)
-                    && Receiver(earlier) is ILocalReferenceOperation earlierReceiver
-                    && SymbolEqualityComparer.Default.Equals(earlierReceiver.Local, local)
-            );
-
-    static IOperation Statement(IOperation operation)
-    {
-        var current = operation;
-        while (current.Parent is { } parent and not IBlockOperation) {
-            current = parent;
-        }
-        return current;
-    }
-
-    /// <summary>
-    /// An error that is returned as a nullable, or within a collection of errors, is passed on just like a returned Maybe: the caller can still
-    /// tell that there is an error. An error that is turned into something else, such as a response or a message, is not.
-    /// </summary>
-    static bool ErrorIsReturned(IInvocationOperation consumer)
-        => consumer.TargetMethod.Name switch {
-            "ErrorOrNull" or "ErrorOrNullable" or "AssertError" => IsReturnedAsIs(consumer),
-            "Extract" => ErrorType(consumer) is { } errorType && IsCollectionOf(consumer.Type, errorType) && ErrorHandlers(consumer).All(ReturnsItsError) && IsReturnedAsIs(consumer),
-            "TryGet" or "IsError" or "Deconstruct" => consumer.Arguments
-                .Where(argument => argument.Parameter?.Name == "errorValueIfError")
-                .Select(argument => (argument.Value as IDeclarationExpressionOperation)?.Expression ?? argument.Value)
-                .OfType<ILocalReferenceOperation>()
-                .Any(o => LocalIsReturnedAsIs(o, o.Local)),
-            _ => false,
-        };
-
-    static ITypeSymbol? ErrorType(IInvocationOperation consumer)
-        => Receiver(consumer)?.Type switch {
-            INamedTypeSymbol { Name: "Task" or "ValueTask", TypeArguments.Length: 1, } task => (task.TypeArguments[0] as INamedTypeSymbol)?.TypeArguments.LastOrDefault(),
-            INamedTypeSymbol maybe => maybe.TypeArguments.LastOrDefault(),
-            _ => null,
-        };
-
-    static bool IsCollectionOf(ITypeSymbol? type, ITypeSymbol element)
-        => type is IArrayTypeSymbol array && SymbolEqualityComparer.Default.Equals(array.ElementType, element)
-            || type is INamedTypeSymbol { TypeArguments.Length: 1, } named && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], element);
-
-    static bool LocalIsReturnedAsIs(IOperation within, ILocalSymbol local)
-        => Root(within).DescendantsAndSelf().OfType<ILocalReferenceOperation>()
-            .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local) && reference.Parent is not IDeclarationExpressionOperation && IsReturnedAsIs(reference));
-
-    static bool IsReturnedAsIs(IOperation error)
-    {
-        for (var current = error; current.Parent is { } parent; current = parent) {
-            switch (parent) {
-                case IReturnOperation returnOperation:
-                    return !ReturnsToTransactionRunner(returnOperation);
-                case IIsPatternOperation { Pattern: var pattern, }:
-                    return pattern.DescendantsAndSelf()
-                        .Select(o => (o as IRecursivePatternOperation)?.DeclaredSymbol ?? (o as IDeclarationPatternOperation)?.DeclaredSymbol)
-                        .OfType<ILocalSymbol>()
-                        .Any(local => LocalIsReturnedAsIs(error, local));
-                case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local, }, }:
-                    return LocalIsReturnedAsIs(error, local);
-                case IConversionOperation or IParenthesizedOperation or IAwaitOperation or ICoalesceOperation or ICollectionExpressionOperation
-                    or IArrayInitializerOperation or IArrayCreationOperation:
-                case IConditionalOperation conditional when conditional.Condition != current:
-                case IConditionalAccessOperation conditionalAccess when conditionalAccess.Operation == current:
-                    break;
-                default:
-                    return false;
-            }
-        }
-        return false;
-    }
-
-    static bool HandlerSettlesTransaction(IInvocationOperation invocation)
-        => ErrorHandlers(invocation).Any(AlwaysSettles);
-
-    /// <summary>Only the handler that receives the error can settle it: a handler of the ok value never runs on an error.</summary>
-    static IEnumerable<IOperation> ErrorHandlers(IInvocationOperation invocation)
-        => invocation.Arguments
-            .Where(argument => argument.Parameter?.Name == "ifError" || invocation.TargetMethod.Name.StartsWith("WhenError", StringComparison.Ordinal) && !IsReceiverArgument(invocation, argument))
-            .Select(argument => WithoutConversions(argument.Value));
-
-    /// <summary>A handler settles the error when, on every path through it, it marks the transaction or throws: so only a statement at its top level counts.</summary>
-    static bool AlwaysSettles(IOperation handler)
-        => handler switch {
-            IAnonymousFunctionOperation function => function.Body.Operations
-                .TakeWhile(statement => statement is IReturnOperation || !ReturnsEarlier(statement, function))
-                .Any(statement => Unwrap(statement) is { } unconditional && (Throws(unconditional) || unconditional is IInvocationOperation { TargetMethod.Name: markTransactionAsFailed, })),
-            IMethodReferenceOperation { Method: var method, } => DoesNotReturn(method) || method.Name == markTransactionAsFailed,
-            _ => false,
-        };
-
-    /// <summary>A statement that may return from the handler, such as an if with a return in it, keeps the statements after it from running on every path.</summary>
-    static bool ReturnsEarlier(IOperation statement, IAnonymousFunctionOperation function)
-        => statement.DescendantsAndSelf().OfType<IReturnOperation>().Any(returnOperation => EnclosingFunction(returnOperation) == function);
-
-    /// <summary>Whether what the handler returns carries the error along: an error that is only logged, say, is not passed on.</summary>
-    static bool ReturnsItsError(IOperation handler)
-        => handler switch {
-            IAnonymousFunctionOperation { Symbol.Parameters: var parameters, } function => ReturnedValues(function).All(value => CarriesOneOf(value, parameters)),
-            _ => true,
-        };
-
-    /// <summary>Every branch of what is returned must carry the error: an error used only to choose a branch, is not passed on.</summary>
-    static bool CarriesOneOf(IOperation value, ImmutableArray<IParameterSymbol> parameters)
-        => value switch {
-            IConversionOperation { Operand: var operand, } => CarriesOneOf(operand, parameters),
-            IConditionalOperation { WhenFalse: { } whenFalse, } conditional => CarriesOneOf(conditional.WhenTrue, parameters) && CarriesOneOf(whenFalse, parameters),
-            ISwitchExpressionOperation { Arms: var arms, } => arms.All(arm => CarriesOneOf(arm.Value, parameters)),
-            _ => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference => parameters.Contains(reference.Parameter, SymbolEqualityComparer.Default)),
-        };
-
-    static IOperation WithoutConversions(IOperation operation)
-        => operation switch {
-            IConversionOperation { Operand: var operand, } => WithoutConversions(operand),
-            IDelegateCreationOperation { Target: var target, } => WithoutConversions(target),
-            _ => operation,
-        };
-
-    /// <summary>A call to a method marked [DoesNotReturn] always throws, just like a throw itself.</summary>
-    static bool Throws(IOperation operation)
-        => operation is IThrowOperation
-            || operation is IInvocationOperation { TargetMethod: var method, } && DoesNotReturn(method);
-
-    static bool DoesNotReturn(IMethodSymbol method)
-        => method.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "DoesNotReturnAttribute");
-
-    static IOperation? Unwrap(IOperation? operation)
-        => operation switch {
-            IReturnOperation { ReturnedValue: var value, } => Unwrap(value),
-            IExpressionStatementOperation { Operation: var inner, } => Unwrap(inner),
-            IConversionOperation { Operand: var inner, } => Unwrap(inner),
-            _ => operation,
-        };
+    static bool IsWriter(ITypeSymbol? type)
+        => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(type);
 
     /// <summary>
     /// Whether a transaction that was started outside the chain is passed to something as a writer. A transaction started within the chain is
     /// completed there as well, so whatever runs it is responsible; a writer that is only passed as a reader cannot write.
     /// </summary>
     static bool PassesOuterWriter(IOperation operation, IOperation chain)
-        => operation.DescendantsAndSelf()
-            .OfType<IArgumentOperation>()
-            .Any(
-                argument => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(argument.Parameter?.Type)
-                    && argument.Parent is not IInvocationOperation { TargetMethod.Name: "MarkTransactionAsFailedWhenError", }
-                    && !IsOwnedElsewhere(argument.Value, chain)
-            );
+        => operation.DescendantsAndSelf().OfType<IArgumentOperation>().Any(argument => IsOuterWriter(argument, chain));
+
+    static bool IsOuterWriter(IArgumentOperation argument, IOperation chain)
+        => IsWriter(argument.Parameter?.Type)
+            && !(argument.Parent is IInvocationOperation invocation && settlesTransaction.Contains(invocation.TargetMethod.Name))
+            && !IsOwnedElsewhere(argument.Value, chain);
 
     static bool IsOwnedElsewhere(IOperation writer, IOperation chain)
     {
@@ -478,16 +588,11 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
     static bool IsAlwaysRolledBack(IAnonymousFunctionOperation function)
         => InvocationRunning(function)?.TargetMethod is { } method && RunsInRolledBackTransactionAnalyzer.IsMarked(method);
 
-    /// <summary>
-    /// A function given to a transaction runner returns to code that commits, so an error it returns as a nullable or a collection rolls nothing back.
-    /// A runner is recognised by what it does, not by its name: it gives the function a transaction, without having been given one itself.
-    /// </summary>
-    static bool ReturnsToTransactionRunner(IReturnOperation returnOperation)
-        => EnclosingFunction(returnOperation) is IAnonymousFunctionOperation function
-            && function.Symbol.Parameters.Any(parameter => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(parameter.Type))
-            && InvocationRunning(function) is { } runner
-            && !SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(runner.Instance?.Type)
-            && !runner.Arguments.Any(argument => SymbolMatcher.IsPDbTransactionWriter.IsSymbolOfType(WithoutConversions(argument.Value).Type))
+    /// <summary>A runner is recognised by what it does, not by its name: it gives the function a transaction, without having been given one itself.</summary>
+    static bool IsTransactionRunner(IAnonymousFunctionOperation function, IInvocationOperation runner)
+        => function.Symbol.Parameters.Any(parameter => IsWriter(parameter.Type))
+            && !IsWriter(runner.Instance?.Type)
+            && runner.Arguments.None(argument => IsWriter(WithoutConversions(argument.Value).Type))
             && !IsAlwaysRolledBack(function);
 
     static IInvocationOperation? InvocationRunning(IAnonymousFunctionOperation function)
@@ -499,8 +604,28 @@ public sealed class UnmarkedTransactionErrorAnalyzer : DiagnosticAnalyzer
         return current as IInvocationOperation;
     }
 
+    /// <summary>
+    /// In F(() => ...)() the function is given to a call that hands it back as the same kind of function, which is run where it stands: its result is that of the run.
+    /// </summary>
+    static IInvocationOperation? RunOfReturnedFunction(IAnonymousFunctionOperation function, IInvocationOperation given)
+        => given.Parent is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, } run
+            && run.Instance == given
+            && given.Arguments.Any(argument => WithoutConversions(argument.Value) == function && SymbolEqualityComparer.Default.Equals(argument.Parameter?.Type, given.Type))
+                ? run
+                : null;
+
+    static IOperation WithoutConversions(IOperation operation)
+        => operation switch {
+            IConversionOperation { Operand: var operand, } => WithoutConversions(operand),
+            IDelegateCreationOperation { Target: var target, } => WithoutConversions(target),
+            _ => operation,
+        };
+
     static IOperation? Receiver(IInvocationOperation invocation)
-        => invocation.Instance ?? (invocation is { TargetMethod.IsExtensionMethod: true, Arguments.Length: > 0, } ? invocation.Arguments[0].Value : null);
+        => invocation.Instance ?? invocation.Arguments.FirstOrDefault(argument => IsReceiverArgument(invocation, argument))?.Value;
+
+    static bool IsReceiverArgument(IInvocationOperation invocation, IArgumentOperation argument)
+        => invocation is { Instance: null, TargetMethod.IsExtensionMethod: true, } && argument.Parameter?.Ordinal == 0;
 
     static IOperation EnclosingFunction(IOperation operation)
     {

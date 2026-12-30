@@ -3,7 +3,7 @@
   <PropertyGroup>
     <Description>Collection of Roslyn analyzers developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
-    <PackageReleaseNotes>Breaking: new analyzers, errors by default, so that a transaction is never committed after an error. POU1005: the error of a Maybe that may have written in a transaction is consumed without marking that transaction as failed. POU1006: CommitDespiteError on a Maybe that is returned, where it has no effect. POU1007: [RunsInRolledBackTransaction] must match what the method does.</PackageReleaseNotes>
+    <PackageReleaseNotes>Breaking: new analyzers, errors by default, so that a transaction is never committed after an error. POU1005: a Maybe, or another value that implements ICanBeInErrorState, that may hold the error of a write in a transaction is used in a way that can lose that error, without first marking the transaction as failed: only marking it, passing it on in such a type, or AssertOk is accepted. POU1006: CommitDespiteError on a Maybe that is returned, where it has no effect. POU1007: [RunsInRolledBackTransaction] must match what the method does.</PackageReleaseNotes>
     <Version>3.0.0</Version>
     <TargetFramework>netstandard2.0</TargetFramework>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>

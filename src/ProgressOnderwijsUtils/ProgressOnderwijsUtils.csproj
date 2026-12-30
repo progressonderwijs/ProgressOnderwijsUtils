@@ -2,7 +2,7 @@
   <Import Project="..\NugetPackagesCommon.props" />
   <PropertyGroup Label="Configuration">
     <Version>$(ProgressOnderwijsUtilsVersion)</Version>
-    <PackageReleaseNotes>Maybe implements the new IMaybe, so code that is generic over its result type can ask whether that result is a Maybe in the Error state</PackageReleaseNotes>
+    <PackageReleaseNotes>Maybe implements the new ICanBeInErrorState, so code that is generic over its result type can ask whether that result is in an error state; MaybeAdd implements it as well, and other types that carry an error can implement it too</PackageReleaseNotes>
     <Title>ProgressOnderwijsUtils</Title>
     <Description>Collection of utilities developed by ProgressOnderwijs</Description>
     <PackageTags>ProgressOnderwijs</PackageTags>
