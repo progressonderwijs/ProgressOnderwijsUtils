@@ -4,10 +4,13 @@ using System.Threading.Tasks;
 
 namespace ProgressOnderwijsUtils.Collections;
 
-public readonly struct MaybeAdd<T1, E>(Maybe<T1, E> maybe)
+public readonly struct MaybeAdd<T1, E>(Maybe<T1, E> maybe) : ICanBeInErrorState
 {
     public Maybe<T1, E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, E> WhenOkTryAdd<T2>(Maybe<T2, E> value)
         => new(maybe.WhenOkTry(v1 => value.WhenOk(v2 => (v1, v2))));
@@ -37,10 +40,13 @@ public readonly struct MaybeAdd<T1, E>(Maybe<T1, E> maybe)
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, E>(Maybe<(T1, T2), E> maybe)
+public readonly struct MaybeAdd<T1, T2, E>(Maybe<(T1, T2), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, E> WhenOkTryAdd<T3>(Maybe<T3, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v3 => (a.Item1, a.Item2, v3))));
@@ -70,10 +76,13 @@ public readonly struct MaybeAdd<T1, T2, E>(Maybe<(T1, T2), E> maybe)
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, E>(Maybe<(T1, T2, T3), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, E>(Maybe<(T1, T2, T3), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, E> WhenOkTryAdd<T4>(Maybe<T4, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v4 => (a.Item1, a.Item2, a.Item3, v4))));
@@ -103,10 +112,13 @@ public readonly struct MaybeAdd<T1, T2, T3, E>(Maybe<(T1, T2, T3), E> maybe)
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, E>(Maybe<(T1, T2, T3, T4), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, E>(Maybe<(T1, T2, T3, T4), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, E> WhenOkTryAdd<T5>(Maybe<T5, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v5 => (a.Item1, a.Item2, a.Item3, a.Item4, v5))));
@@ -136,10 +148,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, E>(Maybe<(T1, T2, T3, T4), E> ma
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, E>(Maybe<(T1, T2, T3, T4, T5), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, E>(Maybe<(T1, T2, T3, T4, T5), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, E> WhenOkTryAdd<T6>(Maybe<T6, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v6 => (a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, v6))));
@@ -169,10 +184,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, T5, E>(Maybe<(T1, T2, T3, T4, T5
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, E>(Maybe<(T1, T2, T3, T4, T5, T6), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, E>(Maybe<(T1, T2, T3, T4, T5, T6), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5, T6), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, T7, E> WhenOkTryAdd<T7>(Maybe<T7, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v7 => (a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, a.Item6, v7))));
@@ -202,10 +220,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, E>(Maybe<(T1, T2, T3, T4
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5, T6, T7), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, E> WhenOkTryAdd<T8>(Maybe<T8, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v8 => (a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, a.Item6, a.Item7, v8))));
@@ -235,10 +256,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, E>(Maybe<(T1, T2, T3
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5, T6, T7, T8), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, E> WhenOkTryAdd<T9>(Maybe<T9, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v9 => (a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, a.Item6, a.Item7, a.Item8, v9))));
@@ -268,10 +292,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, E>(Maybe<(T1, T2
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, E> WhenOkTryAdd<T10>(Maybe<T10, E> value)
         => new(maybe.WhenOkTry(a => value.WhenOk(v10 => (a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, a.Item6, a.Item7, a.Item8, a.Item9, v10))));
@@ -301,10 +328,13 @@ public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, E>(Maybe<(T1
         => new(await maybe.WhenErrorAsync(selector).ConfigureAwait(false));
 }
 
-public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10), E> maybe)
+public readonly struct MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, E>(Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10), E> maybe) : ICanBeInErrorState
 {
     public Maybe<(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10), E> ToMaybe()
         => maybe;
+
+    public bool IsError()
+        => maybe.IsError();
 
     public MaybeAdd<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, E> WhenOk(Func<(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10), Maybe<Unit, E>> check)
         => new(maybe.WhenOkTry(a => check(a).WhenOk(_ => a)));

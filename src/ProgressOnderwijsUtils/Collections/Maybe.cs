@@ -12,12 +12,25 @@ public sealed class Maybe_Ok<TOk>(TOk value)
         => this;
 }
 
-public sealed class Maybe_Error<TError>(TError error)
+public sealed class Maybe_Error<TError>(TError error) : ICanBeInErrorState
 {
     public readonly TError Error = error;
 
+    public bool IsError()
+        => true;
+
     public Maybe<TOk, TError> AsMaybeWithoutValue<TOk>()
         => this;
+}
+
+/// <summary>
+/// A value that can be in an error state, such as a Maybe: it lets code that is generic over its result type ask whether that result is an error,
+/// and it tells the analyzers which types carry the error of a write in a transaction (POU1005).
+/// Asking a struct through this interface boxes it, so use it only where the type is unknown.
+/// </summary>
+public interface ICanBeInErrorState
+{
+    bool IsError();
 }
 
 /// <summary>
@@ -28,7 +41,7 @@ public sealed class Maybe_Error<TError>(TError error)
 /// 
 /// "Maybe" is immutable and hence thread safe (assuming the wrapped value is thread safe).
 /// </summary>
-public readonly struct Maybe<TOk, TError>
+public readonly struct Maybe<TOk, TError> : ICanBeInErrorState
 {
     readonly object okOrError;
 
