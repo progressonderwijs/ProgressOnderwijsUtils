@@ -14,13 +14,16 @@ namespace ProgressOnderwijsUtils.Analyzers;
 /// A PDbBeforeTransaction is left alone: besides a connection, it guarantees that no transaction is open, which a method may need even when it only reads.
 /// Each method is judged on its own: once its parameter is a reader, a method that only passed its connection on to it is reported next.
 /// Every use of the parameter must stay valid, with the same meaning, when it is a PDbReader:
-/// - converted to a type that a PDbReader converts to implicitly, as an argument, in an assignment or a return, or with a cast;
-/// - given to a type parameter of the called method that a PDbReader satisfies, and that nothing else of that method mentions;
+/// - converted to a type that a PDbReader converts to implicitly, as an argument, in an assignment or a return, or with a cast; so must every further conversion of it,
+///   and its type must not be tested;
+/// - given to a type parameter of the called method that a PDbReader satisfies, that the call doesn't state explicitly, and that nothing else of that method mentions,
+///   neither its other parameters, nor its return type, nor the constraints of its type parameters;
 /// - the receiver of an extension that takes a PDbReader without a user-defined conversion, which doesn't apply to a receiver;
 /// - the instance of a member that a PDbReader has too, with the same type, also in nullability: not UnderlyingConnection though, through which anything can be written.
 /// Any other use keeps the connection type. Parameters whose type can't change on their own are skipped: of overrides, virtual or abstract methods, interface implementations,
 /// lambdas and primary constructors, the receiver of an extension, and ref, out or in parameters; and so are unused parameters, which are left to IDE0060.
-/// Known limit: a method that is used as a method group for a delegate that takes such a connection, can't take a reader; the compiler reports that after the change.
+/// Known limits: a method that is used as a method group for a delegate that takes such a connection, can't take a reader; the compiler reports that after the change.
+/// And a local isn't followed: a connection that is stored as an object and later cast back to its writer type, is reported, though the cast fails for a reader.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WriterParameterCouldBeReaderAnalyzer : DiagnosticAnalyzer
@@ -96,18 +99,42 @@ public sealed class WriterParameterCouldBeReaderAnalyzer : DiagnosticAnalyzer
     {
         public bool OnlyReads(IOperation reference)
         {
-            var current = reference;
-            while (current.Parent is IParenthesizedOperation parenthesized) {
-                current = parenthesized;
+            var current = WithoutParentheses(reference);
+            if (current.Parent is IConversionOperation) {
+                while (current.Parent is IConversionOperation conversion) {
+                    if (conversion.Type is not { } target || !IsImplicitConversionTo(target, AllowedConversion.AnyImplicit)) {
+                        return false;
+                    }
+                    current = WithoutParentheses(conversion);
+                }
+                return current.Parent is not (IIsTypeOperation or IIsPatternOperation);
             }
             return current.Parent switch {
-                IConversionOperation { Type: { } target, } => IsImplicitConversionTo(target, AllowedConversion.AnyImplicit),
-                IArgumentOperation { Parameter: { } parameter, Syntax: var syntax, } => Accepts(parameter, syntax is ArgumentSyntax ? AllowedConversion.AnyImplicit : AllowedConversion.WithoutUserDefined),
+                IArgumentOperation { Parameter: { } parameter, Syntax: var syntax, } argument => AcceptsArgument(
+                    argument,
+                    parameter,
+                    syntax is ArgumentSyntax ? AllowedConversion.AnyImplicit : AllowedConversion.WithoutUserDefined
+                ),
                 IMemberReferenceOperation member when member.Instance == current => HasSameMember(member.Member),
                 IInvocationOperation invocation when invocation.Instance == current => HasSameMember(invocation.TargetMethod),
                 _ => false,
             };
         }
+
+        static IOperation WithoutParentheses(IOperation operation)
+        {
+            var current = operation;
+            while (current.Parent is IParenthesizedOperation parenthesized) {
+                current = parenthesized;
+            }
+            return current;
+        }
+
+        bool AcceptsArgument(IArgumentOperation argument, IParameterSymbol parameter, AllowedConversion allowed)
+            => argument.Parent is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: var expression, }, }
+                && expression is GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax, } or MemberBindingExpressionSyntax { Name: GenericNameSyntax, }
+                    ? parameter.RefKind == RefKind.None && IsImplicitConversionTo(parameter.Type, allowed)
+                    : Accepts(parameter, allowed);
 
         bool Accepts(IParameterSymbol parameter, AllowedConversion allowed)
             => parameter.RefKind == RefKind.None
@@ -123,7 +150,8 @@ public sealed class WriterParameterCouldBeReaderAnalyzer : DiagnosticAnalyzer
             => typeParameter.DeclaringMethod is { } method
                 && SymbolEqualityComparer.Default.Equals(method, parameter.ContainingSymbol)
                 && !Mentions(method.ReturnType, typeParameter)
-                && method.Parameters.Count(other => Mentions(other.Type, typeParameter)) == 1;
+                && method.Parameters.Count(other => Mentions(other.Type, typeParameter)) == 1
+                && method.TypeParameters.None(other => other.ConstraintTypes.Any(constraint => Mentions(constraint, typeParameter)));
 
         static bool Mentions(ITypeSymbol type, ITypeParameterSymbol typeParameter)
             => type switch {
